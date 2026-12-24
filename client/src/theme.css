@@ -1,0 +1,249 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700;900&display=swap');
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #07090d;
+  --surface: #10141c;
+  --surface2: #161c28;
+  --text: #f2ead8;
+  --dim: #9aa3b2;
+  --border: #2a3242;
+  --accent: #e8b64c;
+  --on-accent: #1a1206;
+  --jade: #3fd8c7;
+  --danger: #e04a3a;
+  --radius: 12px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #07090d;
+    --surface: #10141c;
+    --text: #f2ead8;
+    --dim: #9aa3b2;
+    --border: #2a3242;
+    --accent: #e8b64c;
+    --on-accent: #1a1206;
+  }
+}
+
+body {
+  background:
+    radial-gradient(ellipse 90% 45% at 50% -5%, rgba(232, 182, 76, 0.13), transparent 65%),
+    radial-gradient(ellipse 70% 40% at 85% 105%, rgba(63, 216, 199, 0.08), transparent 65%),
+    var(--bg);
+  color: var(--text);
+}
+
+.font-display {
+  font-family: "Noto Serif TC", "Songti TC", serif;
+}
+
+/* 系統面板光框 */
+.sys-frame {
+  position: relative;
+  background: linear-gradient(165deg, rgba(232,182,76,0.07), rgba(16,20,28,0.92) 38%, rgba(63,216,199,0.05));
+  border: 1px solid rgba(232, 182, 76, 0.45);
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 0 22px rgba(232,182,76,0.12), inset 0 0 28px rgba(232,182,76,0.05);
+}
+.sys-frame::before,
+.sys-frame::after {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: var(--accent);
+  border-style: solid;
+  pointer-events: none;
+}
+.sys-frame::before {
+  top: -2px; left: -2px;
+  border-width: 2px 0 0 2px;
+}
+.sys-frame::after {
+  bottom: -2px; right: -2px;
+  border-width: 0 2px 2px 0;
+}
+
+.jade-frame {
+  border: 1px solid rgba(63, 216, 199, 0.4);
+  box-shadow: 0 0 16px rgba(63,216,199,0.1), inset 0 0 20px rgba(63,216,199,0.04);
+}
+
+/* 抽卡翻牌 */
+@keyframes card-flip {
+  0% { transform: perspective(600px) rotateY(90deg) scale(0.9); opacity: 0; }
+  60% { transform: perspective(600px) rotateY(-8deg) scale(1.03); opacity: 1; }
+  100% { transform: perspective(600px) rotateY(0) scale(1); opacity: 1; }
+}
+.card-flip {
+  animation: card-flip 0.55s cubic-bezier(0.2, 0.8, 0.3, 1.2) both;
+}
+
+@keyframes god-glow {
+  0%, 100% { box-shadow: 0 0 18px rgba(255, 200, 60, 0.55), 0 0 46px rgba(255, 170, 0, 0.3); }
+  50% { box-shadow: 0 0 30px rgba(255, 215, 90, 0.95), 0 0 80px rgba(255, 170, 0, 0.55); }
+}
+.god-glow {
+  animation: card-flip 0.55s cubic-bezier(0.2, 0.8, 0.3, 1.2) both, god-glow 1.6s ease-in-out 0.55s infinite;
+}
+
+@keyframes spin-slow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.spin-slow { animation: spin-slow 2.4s linear infinite; }
+
+@keyframes notice-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.notice-in { animation: notice-in 0.35s ease-out both; }
+
+@keyframes story-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.story-in { animation: story-in 0.5s ease-out both; }
+
+/* 推演等待：靈氣流轉 */
+@keyframes orbit-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes orbit-spin-rev { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+.orbit-ring { animation: orbit-spin 9s linear infinite; }
+.orbit-ring-rev { animation: orbit-spin-rev 6s linear infinite; }
+.orbit-dot { transform-origin: 50% 72px; animation: orbit-spin 3.2s linear infinite; }
+.orbit-dot-rev { transform-origin: 50% -52px; animation: orbit-spin-rev 4.4s linear infinite; }
+
+/* 戰力跳漲飄字 */
+@keyframes power-float {
+  0% { opacity: 0; transform: translateY(6px) scale(0.85); }
+  25% { opacity: 1; transform: translateY(-4px) scale(1.12); }
+  100% { opacity: 0; transform: translateY(-26px) scale(1); }
+}
+.power-float { animation: power-float 1.8s ease-out 0.25s both; }
+
+/* 小層突破：靈氣匯聚＋境界大字浮現 */
+@keyframes realm-pop {
+  0% { opacity: 0; transform: scale(0.6); letter-spacing: 0.6em; filter: blur(6px); }
+  45% { opacity: 1; transform: scale(1.12); filter: blur(0); }
+  100% { opacity: 1; transform: scale(1); letter-spacing: 0.12em; }
+}
+.realm-pop { animation: realm-pop 0.9s cubic-bezier(0.2, 0.8, 0.3, 1.15) both; }
+@keyframes aura-ring {
+  0% { transform: scale(0.35); opacity: 0.9; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+.aura-ring { animation: aura-ring 1.4s ease-out both; }
+@keyframes aura-particle {
+  0% { transform: translateY(26vh) scale(0.6); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translateY(-30vh) scale(1.15); opacity: 0; }
+}
+.aura-particle { animation: aura-particle 1.5s ease-in both; }
+@keyframes gold-flash {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+.gold-flash { animation: gold-flash 0.7s ease-out both; }
+
+/* 雷劫：雷雲匯聚、天雷劈下、震屏 */
+@keyframes storm-cloud {
+  0% { transform: translateX(-4%) scale(1); opacity: 0.55; }
+  50% { transform: translateX(3%) scale(1.08); opacity: 0.95; }
+  100% { transform: translateX(-2%) scale(1.04); opacity: 0.85; }
+}
+.storm-cloud { animation: storm-cloud 2.6s ease-in-out infinite alternate; }
+@keyframes bolt-strike {
+  0% { opacity: 0; transform: scaleY(0.2); }
+  18% { opacity: 1; transform: scaleY(1.05); }
+  34% { opacity: 0.25; }
+  48% { opacity: 1; }
+  100% { opacity: 0; transform: scaleY(1); }
+}
+.bolt-strike { transform-origin: top center; animation: bolt-strike 0.62s ease-out both; }
+@keyframes screen-shake {
+  0%, 100% { transform: translate(0, 0); }
+  15% { transform: translate(-7px, 4px); }
+  30% { transform: translate(6px, -5px); }
+  45% { transform: translate(-5px, -3px); }
+  60% { transform: translate(4px, 3px); }
+  75% { transform: translate(-2px, 1px); }
+}
+.screen-shake { animation: screen-shake 0.5s ease-out both; }
+@keyframes trib-flash {
+  0% { opacity: 0.95; }
+  30% { opacity: 0.25; }
+  45% { opacity: 0.7; }
+  100% { opacity: 0; }
+}
+.trib-flash { animation: trib-flash 0.62s ease-out both; }
+@keyframes eye-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.14); opacity: 1; }
+}
+.eye-pulse { animation: eye-pulse 1.6s ease-in-out infinite; }
+@keyframes power-surge {
+  0% { transform: scale(0.7); opacity: 0; }
+  55% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.power-surge { animation: power-surge 0.8s cubic-bezier(0.2, 0.8, 0.3, 1.2) both; }
+
+/* 劇情小說排版 */
+.novel-body { line-height: 2.05; letter-spacing: 0.02em; }
+.novel-body p { text-indent: 2em; margin-top: 0.65em; }
+.novel-body p:first-of-type { margin-top: 0; text-indent: 0; }
+.novel-body p.novel-dialogue { text-indent: 0; padding-left: 0.9em; border-left: 2px solid rgba(232, 182, 76, 0.45); }
+.novel-body p.novel-hook { text-indent: 0; font-weight: 700; }
+.novel-dropcap::first-letter {
+  font-size: 2.35em;
+  font-weight: 900;
+  line-height: 1;
+  float: left;
+  padding-right: 0.12em;
+  padding-top: 0.06em;
+  color: var(--accent);
+}
+.novel-paper .novel-dropcap::first-letter { color: #8a5a00; }
+.novel-paper p.novel-dialogue { border-left-color: rgba(138, 90, 0, 0.5); }
+
+@media (prefers-reduced-motion: reduce) {
+  .card-flip, .god-glow, .spin-slow, .notice-in, .story-in, .power-float,
+  .orbit-ring, .orbit-ring-rev, .orbit-dot, .orbit-dot-rev,
+  .realm-pop, .aura-ring, .aura-particle, .gold-flash,
+  .storm-cloud, .bolt-strike, .screen-shake, .trib-flash, .eye-pulse, .power-surge { animation: none; }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}
