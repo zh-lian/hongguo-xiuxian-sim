@@ -52,7 +52,7 @@ const RARITY_WEIGHT: Record<Rarity, number> = { 凡品: 40, 靈品: 35, 寶品: 
 // 消耗品：丹藥自動服用（分經驗餵靈寵）、符籙一次性堆疊、凡品自動分解
 const DURABLE_TYPES = ["法寶", "功法", "靈寵"];
 const MAX_DURABILITY: Record<Rarity, number> = { 凡品: 0, 靈品: 3, 寶品: 5, 仙品: 10, 神品: 20};
-const REPAIR_COST: Record<Rarity, number> = { 凡品: 5, 靈品: 10, 寶品: 30, 仙品: 80, 神品: 200};
+const REPAIR_COST: Record<Rarity, number> = { 凡品: 10, 靈品: 20, 寶品: 60, 仙品: 160, 神品: 400};
 const ROOT_TIERS = [
 { name: "雜靈根", mult: 1, need: 3},
 { name: "真靈根", mult: 1.3, need: 5},
@@ -759,7 +759,7 @@ if (leveled) notes.push(`🔁 ${leveled} 種重複寶物已轉為成長等級（
 const fanItems = state.inventory.filter((i) => i.rarity === "凡品" && !isConsumable(i.type) && i.type !== "符籙");
 if (fanItems.length) {
 const scale = 1 + majorOf(state.realmIdx);
-const stones = fanItems.reduce((sum, i) => sum + 30 * scale * i.count, 0);
+const stones = fanItems.reduce((sum, i) => sum + 15 * scale * i.count, 0);
 const count = fanItems.reduce((sum, i) => sum + i.count, 0);
 state.spiritStones += stones;
 state.inventory = state.inventory.filter((i) => !(i.rarity === "凡品" && !isConsumable(i.type) && i.type !== "符籙"));
@@ -853,7 +853,7 @@ function applyGrowthEssence(state: GameState, rarity: string): string {
 const target = [...state.inventory].filter((i) => isDurable(i.type))
 .sort((a, b) => effPower(b) - effPower(a))[0];
 if (!target) {
-const stones = ({ 凡品: 100, 靈品: 200, 寶品: 500, 仙品: 1500, 神品: 4000 } as Record<string, number>)[rarity] ?? 200;
+const stones = ({ 凡品: 60, 靈品: 120, 寶品: 300, 仙品: 900, 神品: 2400 } as Record<string, number>)[rarity] ?? 120;
 const gain = stones * (1 + majorOf(state.realmIdx));
 state.spiritStones += gain;
 return `靈石 +${gain}`;
@@ -938,7 +938,7 @@ const nextIdx = state.realmIdx + 1;
 // 每集最多連破 3 小層（含丹藥機緣）：到頂後溢出修為轉靈石，不浪費也不超速
 if (state.episodeRealmCap !== null && nextIdx > state.episodeRealmCap && !isMajorGate(nextIdx)) {
 const excess = state.cultivation - (CULT_THRESHOLD - 1);
-state.spiritStones += excess * 10 * (1 + majorOf(state.realmIdx));
+state.spiritStones += excess * 5 * (1 + majorOf(state.realmIdx));
 state.cultivation = CULT_THRESHOLD - 1;
 break;
 }
@@ -980,7 +980,7 @@ return result;
 function consumeEffect(state: GameState, def: { name: string; type: string; rarity: string }): string {
 const scale = 1 + majorOf(state.realmIdx);
 if (def.name.includes("靈石袋")) {
-const gain = (def.rarity === "靈品" ? 600 : 250) * scale;
+const gain = (def.rarity === "靈品" ? 400 : 150) * scale;
 state.spiritStones += gain;
 return `靈石 +${gain}`;
 }
@@ -1020,7 +1020,7 @@ if (isSpiritRoot(def.name)) {
 return displayItem(def, "fuse", fuseSpiritRoot(state, def.name, def.rarity));
 }
 if (def.rarity === "凡品" && !isConsumable(def.type) && def.type !== "符籙") {
-const stones = 30 * (1 + majorOf(state.realmIdx));
+const stones = 15 * (1 + majorOf(state.realmIdx));
 state.spiritStones += stones;
 return displayItem(def, "decompose", `靈石 +${stones}`);
 }
@@ -1051,7 +1051,7 @@ state.completedTasks = [
 { id: task.id, title: task.title, rewardTickets: task.rewardTickets, rewardStones: task.rewardStones, turn: state.turn },
 ...state.completedTasks,
 ].slice(0, 20);
-notices.push(`🎯 任務「${task.title}」完成，自動領取：抽卡券 x${task.rewardTickets}、靈石 ${task.rewardStones}`);
+notices.push(`🎯 任務「${task.title}」完成，自動領取：${task.rewardTickets > 0 ? `抽卡券 x${task.rewardTickets}、` : ""}靈石 ${task.rewardStones}`);
 const others = state.tasks.filter((t, j) => j !== i && !t.claimed).map((t) => t.kind);
 state.tasks[i] = makeTask(state, others);
 }
@@ -1067,9 +1067,9 @@ sum + (isDurable(i.type) || i.type === "體質" ? effPower(i) : 0), 0);
 const TASK_TEMPLATES: { kind: string; title: string; desc: string; base: number}[] = [
 { kind: "faceSlap", title: "打臉任務", desc: "讓瞧不起你的人當眾下不來台", base: 1},
 { kind: "turns", title: "歷練任務", desc: "推進劇情，闖蕩修仙界", base: 5},
-{ kind: "cultivation", title: "修煉任務", desc: "累積獲得修為", base: 500},
-{ kind: "draws", title: "抽卡任務", desc: "在系統卡池抽卡", base: 3},
-{ kind: "breakthrough", title: "突破任務", desc: "突破境界（小境界亦可）", base: 1},
+{ kind: "cultivation", title: "修煉任務", desc: "累積獲得修為", base: 800},
+{ kind: "draws", title: "抽卡任務", desc: "在系統卡池抽卡", base: 10},
+{ kind: "breakthrough", title: "突破任務", desc: "突破境界（小境界亦可）", base: 2},
 { kind: "reputation", title: "揚名任務", desc: "累積提升聲望", base: 30},
 ];
 
@@ -1082,8 +1082,8 @@ const mult = state.systemType === "任務系統"? 1.5: 1;
 return {
 id: uid(), title: t.title, desc: `${t.desc}（${target}）`, kind: t.kind,
 target, progress: 0,
-rewardTickets: Math.max(1, Math.round(rand(1, 2) * mult)),
-rewardStones: Math.round(rand(150, 400) * scale * mult),
+rewardTickets: t.kind === "draws" ? 0 : Math.max(1, Math.round(mult)),
+rewardStones: Math.round((t.kind === "draws" ? rand(40, 90) : rand(80, 180)) * scale * mult),
 claimed: false,
 };
 }
@@ -1255,7 +1255,7 @@ options: FALLBACK_OPTIONS[state.turn % FALLBACK_OPTIONS.length] ?? FALLBACK_OPTI
 // 所有下限夾正——AI 就算給負數，結算也翻成獎勵；氣血不扣，扣了立刻補滿還送補償機緣。
 function applyTurn(state: GameState, turn: AiTurn, style?: string, prep?: PrepBonus, plannedDays?: number, rivalAppeared = false, genMs = 0, eventHint = "", seed = ""): string[] {
 // 數值由伺服器擲骰（原 AI delta 本就被夾限重算），模型只寫劇情，推演更快
-const d = { cultivation: rand(20, 50), spiritStones: rand(100, 1500), luck: rand(1, 15), reputation: rand(10, 60), hp: rand(0, 30) };
+const d = { cultivation: rand(20, 50), spiritStones: rand(600, 2400), luck: rand(1, 15), reputation: rand(10, 60), hp: rand(0, 30) };
 const powerBefore = powerOf(state);
 // 本集事件由抽籤種子定案（章節標題直接用種子事件，每集不同）
 const seedEvent = seed.split("|")[0] ?? "";
@@ -1265,12 +1265,12 @@ const eventType = eventHint || seedEvent || (rivalAppeared || style === "莽" ? 
 const faceSlap = style === "莽" || rivalAppeared || /打臉|立威|清算|大比|擂台|賭鬥/.test(eventType);
 // 系統被動＋爽法加成：莽=打臉聲望、穩=撿漏靈石修為、騷=氣運機緣
 let bonusCult = 0, bonusStones = 0, bonusLuck = 0, bonusRep = 0, bonusHp = 0;
-if (state.systemType === "簽到系統") { bonusStones += 80; bonusLuck += 1;}
+if (state.systemType === "簽到系統") { bonusStones += 60; bonusLuck += 1;}
 if (state.systemType === "躺平系統") { bonusCult += 30; bonusHp += 10;}
-if (state.systemType === "打臉系統" && faceSlap) { bonusRep += 20; bonusStones += 200;}
+if (state.systemType === "打臉系統" && faceSlap) { bonusRep += 20; bonusStones += 120;}
 if (style === "莽") bonusRep += 25;
-if (style === "穩") { bonusStones += 250; bonusCult += 30;}
-if (style === "騷") { bonusLuck += 6; bonusStones += 120; bonusCult += 40;}
+if (style === "穩") { bonusStones += 150; bonusCult += 30;}
+if (style === "騷") { bonusLuck += 6; bonusStones += 80; bonusCult += 40;}
 
 const powerBonus = Math.min(0.15, totalPower(state) / 400);
 const talentBonus = state.inheritedTalent? 0.2: 0;
@@ -1287,7 +1287,7 @@ let cultDelta = Math.min(MAX_CULT_PER_EPISODE, Math.round(
 (200 + clamp(d.cultivation, 20, 50) * 2 + bonusCult)
 * (1 + powerBonus + talentBonus) * eventMult
 * Math.min(prep?.cultMult?? 1, 1.6) * effRootMult(state)));
-let stonesDelta = (clamp(d.spiritStones, 80, 2000) * (1 + majorOf(state.realmIdx)) + bonusStones) * (prep?.stonesMult?? 1);
+let stonesDelta = (clamp(d.spiritStones, 400, 3000) + bonusStones) * (1 + majorOf(state.realmIdx)) * (prep?.stonesMult?? 1);
 const luckDelta = clamp(d.luck, 1, 15) + bonusLuck + (prep?.luckBonus?? 0);
 const repDelta = (clamp(d.reputation, 8, 80) + bonusRep) * (prep?.repMult?? 1);
 // 氣血：AI 想扣血＝觸發補償機緣，補滿＋靈石修為；平時至少回血到七成
@@ -1454,6 +1454,8 @@ const SHOP_CATALOG: ShopDef[] = [
 { id: "shield", name: "金鐘罩符", type: "符籙", rarity: "靈品", desc: "金光護體，站著讓人打都沒事。", effect: "金光護體硬扛全場，氣血補滿並震懾眾人", basePrice: 200, minMajor: 0},
 { id: "thunder", name: "天雷符", type: "符籙", rarity: "仙品", desc: "引天雷劈人，天道都得給面子。", effect: "引天雷當眾劈翻對手，本集聲望與修為收益翻倍", basePrice: 1500, minMajor: 3},
 { id: "void", name: "虛空裂空符", type: "符籙", rarity: "仙品", desc: "撕開虛空，戰天戰地戰空氣。", effect: "撕裂虛空鎮壓全場，本集全部收益翻倍", basePrice: 2500, minMajor: 5},
+{ id: "tribpill", name: "渡劫丹", type: "丹藥", rarity: "寶品", desc: "天劫之下保命底牌，貴得有道理。", effect: "服下渡劫丹硬扛天劫，氣血補滿、本集修為收益翻倍", basePrice: 1800, minMajor: 2},
+{ id: "rootessence", name: "靈根精華", type: "體質", rarity: "寶品", desc: "買下即自動融合，靈根精華 +3，攢滿進階。", effect: "靈根精華融合入體，修煉倍率向上一階邁進", basePrice: 1200, minMajor: 1},
 ];
 const shopItemSchema = z.object({
 id: z.string(), name: z.string(), type: z.string(), rarity: z.string(),
@@ -1486,6 +1488,7 @@ if (n.includes("氣運")) { b.luckBonus += 20; b.guaranteeTreasure = true;}
 if (n.includes("金鐘") || n.includes("護體")) b.fullHeal = true;
 if (n.includes("天雷")) { b.repMult *= 2; b.cultMult *= 2;}
 if (n.includes("虛空")) { b.repMult *= 2; b.cultMult *= 2; b.stonesMult *= 2;}
+if (n.includes("渡劫")) { b.fullHeal = true; b.cultMult *= 2;}
 }
 return b;
 }
@@ -2081,7 +2084,7 @@ state.realmIdx = pending.toRealmIdx;
 state.cultivation = Math.min(pending.overflow, CULT_THRESHOLD - 1);
 const overflowExcess = Math.max(0, pending.overflow - (CULT_THRESHOLD - 1));
 if (overflowExcess > 0) {
-const overflowStones = overflowExcess * 10 * (1 + toMajor);
+const overflowStones = overflowExcess * 5 * (1 + toMajor);
 state.spiritStones += overflowStones;
 rewards.push(`💎 溢出修為轉化靈石 +${overflowStones}`);
 }
@@ -2142,7 +2145,7 @@ notices,
 }),
 
 drawCards: defineAction({
-description: "抽卡：單抽或十連，用靈石或抽卡券支付，十連保底寶品、50 抽保底仙品以上。",
+description: "抽卡：單抽或十連，用靈石或抽卡券支付，靈石價隨大境界上漲，十連保底寶品、50 抽保底仙品以上。",
 request: z.object({
 count: z.union([z.literal(1), z.literal(10)]),
 payWith: z.enum(["stones", "tickets"]),
@@ -2153,7 +2156,7 @@ const state = await loadState(ctx);
 if (!state) throw new Error("尚無存檔，請先開局");
 if (state.status!== "playing") throw new Error("本局已結束");
 const discount = state.systemType === "抽獎系統"? 0.8: 1;
-const stoneCost = Math.round((args.count === 10? 900: 100) * discount);
+const stoneCost = Math.round((args.count === 10? 900: 100) * (1 + majorOf(state.realmIdx)) * discount);
 const ticketCost = args.count === 10? 9: 1;
 if (args.payWith === "stones") {
 if (state.spiritStones < stoneCost) throw new Error(`靈石不足，需要 ${stoneCost} 靈石`);
@@ -2289,7 +2292,7 @@ async handler(ctx, args) {
 const state = await loadState(ctx);
 if (!state) throw new Error("尚無存檔，請先開局");
 const scale = 1 + majorOf(state.realmIdx);
-const valueOf = (i: Item) => (i.rarity === "凡品" ? 30 : i.rarity === "靈品" ? 80 : i.rarity === "寶品" ? 200 : 500) * scale;
+const valueOf = (i: Item) => (i.rarity === "凡品" ? 15 : i.rarity === "靈品" ? 25 : i.rarity === "寶品" ? 75 : 250) * scale;
 let stones = 0;
 let count = 0;
 if (args.lowRarityBulk) {

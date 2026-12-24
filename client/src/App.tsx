@@ -70,7 +70,7 @@ const isUniqueItem = (i: Item) => i.rarity === "仙品" || i.rarity === "神品"
 // 成長屬性：等級每 +1 戰力 x1.6（與 server 同步）
 const effPower = (i: Item) => Math.round(i.power * Math.pow(1.6, i.level));
 const displayName = (i: Item) => `${i.name}${i.level > 0 ? ` +${i.level}` : ""}`;
-const REPAIR_COST: Record<string, number> = { "凡品": 5, "靈品": 10, "寶品": 30, "仙品": 80, "神品": 200 };
+const REPAIR_COST: Record<string, number> = { "凡品": 10, "靈品": 20, "寶品": 60, "仙品": 160, "神品": 400 };
 const repairCostOf = (state: GameState, i: Item) =>
   Math.max(0, i.maxDurability - i.durability) * (REPAIR_COST[i.rarity] ?? 30) * (1 + majorOf(state.realmIdx));
 
@@ -2128,8 +2128,9 @@ function PrepScreen(props: {
 }) {
   const { state } = props;
   const discount = state.systemType === "抽獎系統";
-  const singleCost = Math.round(100 * (discount ? 0.8 : 1));
-  const tenCost = Math.round(900 * (discount ? 0.8 : 1));
+  const priceScale = 1 + majorOf(state.realmIdx);
+  const singleCost = Math.round(100 * priceScale * (discount ? 0.8 : 1));
+  const tenCost = Math.round(900 * priceScale * (discount ? 0.8 : 1));
   const [showAllItems, setShowAllItems] = useState(false);
   const rarityRank: Record<string, number> = { "神品": 0, "仙品": 1, "寶品": 2, "靈品": 3, "凡品": 4 };
   const prepItems = [...state.inventory].sort((a, b) =>
@@ -2164,7 +2165,7 @@ function PrepScreen(props: {
         <p className="font-display font-black">🎴 ① 抽卡</p>
         <p className="mt-0.5 text-xs text-[var(--dim)]">
           新抽到的卡效果會在結算兌現，劇情只點名一件關鍵道具。十連保底寶品以上・已累積 {state.pity}/50 抽未出仙品（50 抽保底）
-          {discount ? "・抽獎系統八折中" : ""}
+          {discount ? "・抽獎系統八折中" : ""}{priceScale > 1 ? `・抽卡價隨境界 x${priceScale}` : ""}
         </p>
         <div className="mt-2.5 grid grid-cols-2 gap-2.5">
           <button type="button" disabled={props.drawing || state.spiritStones < singleCost}
@@ -2563,7 +2564,7 @@ function BagTab(props: {
                     <button type="button" disabled={props.decomposing} onClick={() => props.onDecomposeOne(item.id)}
                       aria-label={`分解${item.name}換靈石`}
                       className="flex-1 rounded-lg border border-[var(--border)] py-2 text-sm text-[var(--dim)] disabled:opacity-50">
-                      ♻️ 分解（💎 +{80 * scale}）
+                      ♻️ 分解（💎 +{25 * scale}）
                     </button>
                   )}
                 </div>
@@ -2601,7 +2602,7 @@ function TasksTab({ state }: { state: GameState }) {
                   <p className="mt-0.5 text-sm text-[var(--dim)]">{task.desc}</p>
                 </div>
                 <p className="shrink-0 text-right text-xs text-[var(--dim)]">
-                  完成自動領<br /><span className="text-sm font-bold text-[var(--accent)]">🎟 x{task.rewardTickets}・💎 {task.rewardStones}</span>
+                  完成自動領<br /><span className="text-sm font-bold text-[var(--accent)]">{task.rewardTickets > 0 ? `🎟 x${task.rewardTickets}・` : ""}💎 {task.rewardStones}</span>
                 </p>
               </div>
               <div className="mt-3 flex items-center gap-2">
@@ -2621,7 +2622,7 @@ function TasksTab({ state }: { state: GameState }) {
             {state.completedTasks.map((t) => (
               <li key={t.id} className="flex flex-wrap justify-between gap-2">
                 <span>{t.title}（第 {t.turn} 集）</span>
-                <span className="text-[var(--accent)]">🎟 x{t.rewardTickets}・💎 {t.rewardStones}</span>
+                <span className="text-[var(--accent)]">{t.rewardTickets > 0 ? `🎟 x${t.rewardTickets}・` : ""}💎 {t.rewardStones}</span>
               </li>
             ))}
           </ul>
