@@ -1,7 +1,7 @@
 {
   "description": "紅果短劇節奏的修仙系統文字模擬器：收斂式單預生成讓劇情一集接一集零等待，背景故事序章藏開局生成時間。",
   "entry": "client/dist/index.html",
-  "name": "紅果修仙模擬器",
+  "name": "修仙系統模擬器",
   "platformVersion": 33,
   "runtime": "typescript",
   "slug": "hongguo-xiuxian-sim"

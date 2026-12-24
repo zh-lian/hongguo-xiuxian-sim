@@ -1,4 +1,4 @@
-// 修仙系統模擬器 B版（收斂式單預生成）：存檔、AI 劇情推進、抽卡、任務、背包。
+// 修仙系統模擬器（收斂式單預生成）：存檔、AI 劇情推進、抽卡、任務、背包。
 // 與原版玩法一致，唯一架構差異：本集顯示時背景只預生成下一集單一主線（1 倍 token），
 // 莽/穩/騷不分叉劇情，只決定獎勵結算與前端模板插入的開頭風格句。
 // 數值結算全在伺服器夾限，AI 只負責劇情與提出變化量，避免失控。
@@ -103,7 +103,7 @@ const CARD_POOL: CardDef[] = [
 // 凡品：保底也有用——全是即時入帳的消耗品，不囤背包、不丟人
 { name: "靈石袋", type: "消耗品", rarity: "凡品", desc: "打開就是靈石，自動入帳。"},
 { name: "修為丹", type: "丹藥", rarity: "凡品", desc: "自動服用，修為入池，推進劇情時釋放。"},
-{ name: "抽卡券包", type: "消耗品", rarity: "凡品", desc: "拆開得抽卡券，自動入帳。"},
+{ name: "靈果", type: "消耗品", rarity: "凡品", desc: "自動服用，修為入池、氣血回復。抽卡券不進獎池，只由任務與劇情獎勵領取。"},
 { name: "聚氣丹", type: "丹藥", rarity: "凡品", desc: "自動服用，修為入池精進。"},
 { name: "回氣丹", type: "丹藥", rarity: "凡品", desc: "自動服用，回復氣血，修為入池。"},
 { name: "爆裂符", type: "符籙", rarity: "凡品", desc: "戰前準備貼出去就炸，打臉加成。"},
@@ -266,7 +266,7 @@ options: z.array(storedOptionSchema), plannedDays: z.number(),
 genMs: z.number().default(0),
 seed: z.string().default(""),
 }).nullable().default(null),
-// A/B 量測：預生成命中/未命中、本集等待與等待歷史、背景生成耗時歷史
+// 預生成量測：命中/未命中、本集等待與等待歷史、背景生成耗時歷史
 pregenHits: z.number().default(0),
 pregenMisses: z.number().default(0),
 lastWaitMs: z.number().default(0),
@@ -796,7 +796,7 @@ if (powerRecalculated) notes.push(`⚔️ 戰力曲線已重算：品級階梯�
 const fanItems = state.inventory.filter((i) => i.rarity === "凡品" && !isConsumable(i.type) && i.type !== "符籙");
 if (fanItems.length) {
 const scale = 1 + majorOf(state.realmIdx);
-const stones = fanItems.reduce((sum, i) => sum + 15 * scale * i.count, 0);
+const stones = fanItems.reduce((sum, i) => sum + 5 * scale * i.count, 0);
 const count = fanItems.reduce((sum, i) => sum + i.count, 0);
 state.spiritStones += stones;
 state.inventory = state.inventory.filter((i) => !(i.rarity === "凡品" && !isConsumable(i.type) && i.type !== "符籙"));
@@ -887,7 +887,7 @@ autoUsed: true, autoEffect, autoKind,
 
 // 成長精華換靈石（無可灌注道具/已滿級時的出口，依品級與境界計價）
 function essenceToStones(state: GameState, rarity: string): string {
-const stones = ({ 凡品: 60, 靈品: 120, 寶品: 300, 仙品: 900, 神品: 2400 } as Record<string, number>)[rarity] ?? 120;
+const stones = ({ 凡品: 20, 靈品: 40, 寶品: 100, 仙品: 200, 神品: 400 } as Record<string, number>)[rarity] ?? 40;
 const gain = stones * (1 + majorOf(state.realmIdx));
 state.spiritStones += gain;
 return `靈石 +${gain}`;
@@ -1032,10 +1032,11 @@ return state.cultivationPool;
 function consumeEffect(state: GameState, def: { name: string; type: string; rarity: string }): string {
 const scale = 1 + majorOf(state.realmIdx);
 if (def.name.includes("靈石袋")) {
-const gain = (def.rarity === "靈品" ? 400 : 150) * scale;
+const gain = (def.rarity === "靈品" ? 200 : 80) * scale;
 state.spiritStones += gain;
 return `靈石 +${gain}`;
 }
+// 抽卡券已退出獎池（只由任務/劇情/突破/渡劫領取）；此分支只結算舊存檔背包裡的存量券包
 if (def.name.includes("抽卡券")) {
 state.tickets += 1;
 return "抽卡券 +1";
@@ -1072,7 +1073,7 @@ if (isSpiritRoot(def.name)) {
 return displayItem(def, "fuse", fuseSpiritRoot(state, def.name, def.rarity));
 }
 if (def.rarity === "凡品" && !isConsumable(def.type) && def.type !== "符籙") {
-const stones = 15 * (1 + majorOf(state.realmIdx));
+const stones = 5 * (1 + majorOf(state.realmIdx));
 state.spiritStones += stones;
 return displayItem(def, "decompose", `靈石 +${stones}`);
 }
@@ -1139,7 +1140,7 @@ return {
 id: uid(), title: t.title, desc: `${t.desc}（${target}）`, kind: t.kind,
 target, progress: 0,
 rewardTickets: t.kind === "draws" ? 0 : Math.max(1, Math.round(mult)),
-rewardStones: Math.round((t.kind === "draws" ? rand(40, 90) : rand(80, 180)) * scale * mult),
+rewardStones: Math.round((t.kind === "draws" ? rand(15, 35) : rand(80, 180)) * scale * mult),
 claimed: false,
 };
 }
@@ -1311,7 +1312,7 @@ options: FALLBACK_OPTIONS[state.turn % FALLBACK_OPTIONS.length] ?? FALLBACK_OPTI
 // 所有下限夾正——AI 就算給負數，結算也翻成獎勵；氣血不扣，扣了立刻補滿還送補償機緣。
 function applyTurn(state: GameState, turn: AiTurn, style?: string, prep?: PrepBonus, plannedDays?: number, rivalAppeared = false, genMs = 0, eventHint = "", seed = ""): string[] {
 // 數值由伺服器擲骰（原 AI delta 本就被夾限重算），模型只寫劇情，推演更快
-const d = { cultivation: rand(20, 50), spiritStones: rand(600, 2400), luck: rand(1, 15), reputation: rand(10, 60), hp: rand(0, 30) };
+const d = { cultivation: rand(20, 50), spiritStones: rand(900, 2700), luck: rand(1, 15), reputation: rand(10, 60), hp: rand(0, 30) };
 const powerBefore = powerOf(state);
 // 本集事件由抽籤種子定案（章節標題直接用種子事件，每集不同）
 const seedEvent = seed.split("|")[0] ?? "";
@@ -1797,7 +1798,7 @@ return { state, elapsedMs: r.elapsedMs, usedFallback: r.usedFallback, notices: r
 }),
 
 chooseOption: defineAction({
-description: "選擇本集具體選項推進下一集（B版收斂：命中背景單預生成主線，三選項殊途同歸，選擇改獎勵結算與開頭句），可帶戰前準備道具附加條件。",
+description: "選擇本集具體選項推進下一集（收斂式單預生成：命中背景預生成主線，三選項殊途同歸，選擇改獎勵結算與開頭句），可帶戰前準備道具附加條件。",
 request: z.object({
 index: z.number().int().min(0).max(2),
 prepItemIds: z.array(z.string()).max(3).default([]),
@@ -1948,7 +1949,7 @@ if (state.lastDelta) {
 state.lastDelta.rewards = [`抉擇「${option.label}」兌現：${option.rewardHint}`, ...state.lastDelta.rewards];
 }
 if (fortuneDue) state.nextFortuneTurn = state.turn + rand(3, 5);
-// A/B 量測入存檔：命中率與等待歷史供畫面顯示、與原版對照
+// 預生成量測入存檔：命中率與等待歷史供畫面顯示
 if (pregenHit) state.pregenHits += 1; else state.pregenMisses += 1;
 state.lastPregenHit = pregenHit;
 // 本集等待＝等預生成完成＋結算（命中但等了 18 秒就老實記 18 秒）
@@ -2054,7 +2055,7 @@ return { ready: true, turn: turnAtStart, genMs: ai.elapsedMs };
 }),
 
 benchEpisodes: defineAction({
-description: "A/B 量測：連推多集，模擬每集閱讀 readMs 毫秒後才點推進，量背景預生成耗時與實際等待（含命中率與中位數）。",
+description: "預生成量測：連推多集，模擬每集閱讀 readMs 毫秒後才點推進，量背景預生成耗時與實際等待（含命中率與中位數）。",
 request: z.object({
 episodes: z.number().int().min(1).max(12),
 readMs: z.number().int().min(0).max(60000).default(0),
@@ -2247,65 +2248,119 @@ notices,
 }),
 
 drawCards: defineAction({
-description: "抽卡：單抽或十連，用靈石或抽卡券支付，靈石價隨大境界上漲；獎池品級上限隨大境界解鎖（煉氣封頂寶品、築基仙品低機率、金丹仙品正常、元嬰起神品、化神後神品機率提升），十連保底寶品、50 抽保底不超過當前上限、溢出轉成長精華。",
+description: "抽卡：10 抽或全部抽完（一次抽完當前資源可負擔的全部次數，十連價計、餘數單抽價），資源不夠 10 抽時可單抽；用靈石或抽卡券支付，靈石價隨大境界上漲，獎池不產抽卡券（券只由任務與劇情獎勵領取）；獎池品級上限隨大境界解鎖（煉氣封頂寶品、築基仙品低機率、金丹仙品正常、元嬰起神品、化神後神品機率提升），每滿十抽保底寶品、50 抽保底不超過當前上限、溢出轉成長精華。回傳彙總 summary（品級統計、淨消耗、修為池增量）。",
 request: z.object({
-count: z.union([z.literal(1), z.literal(10)]),
+count: z.union([z.literal(1), z.literal(10), z.literal("all")]),
 payWith: z.enum(["stones", "tickets"]),
 }),
-response: z.object({ state: stateSchema, drawn: z.array(itemSchema), copied: z.boolean(), notices: z.array(z.string())}),
+response: z.object({
+state: stateSchema, drawn: z.array(itemSchema), copied: z.boolean(), notices: z.array(z.string()),
+summary: z.object({
+count: z.number(), cost: z.number(), payWith: z.enum(["stones", "tickets"]),
+rarityCounts: z.record(z.string(), z.number()),
+netStones: z.number(), netTickets: z.number(), poolGain: z.number(), powerGain: z.number(),
+copiedCount: z.number(),
+}),
+}),
 async handler(ctx, args) {
 const state = await loadState(ctx);
 if (!state) throw new Error("尚無存檔，請先開局");
-if (state.status!== "playing") throw new Error("本局已結束");
-const discount = state.systemType === "抽獎系統"? 0.8: 1;
-const stoneCost = Math.round((args.count === 10? 900: 100) * (1 + majorOf(state.realmIdx)) * discount);
-const ticketCost = args.count === 10? 9: 1;
-if (args.payWith === "stones") {
-if (state.spiritStones < stoneCost) throw new Error(`靈石不足，需要 ${stoneCost} 靈石`);
-state.spiritStones -= stoneCost;
+if (state.status !== "playing") throw new Error("本局已結束");
+const discount = state.systemType === "抽獎系統" ? 0.8 : 1;
+const scale = 1 + majorOf(state.realmIdx);
+const singleStone = Math.round(100 * scale * discount);
+const tenStone = Math.round(900 * scale * discount);
+// 全部抽完：以點擊當下餘額計可負擔次數（十連價優先、餘數單抽），抽卡途中回收的靈石/券不追加次數，保證淨消耗
+let count: number;
+let cost: number;
+if (args.count === "all") {
+const balance = args.payWith === "stones" ? state.spiritStones : state.tickets;
+const tenPrice = args.payWith === "stones" ? tenStone : 9;
+const singlePrice = args.payWith === "stones" ? singleStone : 1;
+const tens = Math.floor(balance / tenPrice);
+const singles = Math.floor((balance - tens * tenPrice) / singlePrice);
+count = tens * 10 + singles;
+cost = tens * tenPrice + singles * singlePrice;
+if (count < 1) throw new Error(args.payWith === "stones" ? `靈石不足，單抽需要 ${singleStone} 靈石` : "抽卡券不足，單抽需要 1 張");
 } else {
-if (state.tickets < ticketCost) throw new Error(`抽卡券不足，需要 ${ticketCost} 張`);
-state.tickets -= ticketCost;
+count = args.count;
+cost = args.payWith === "stones" ? (count === 10 ? tenStone : singleStone) : (count === 10 ? 9 : 1);
+const balance = args.payWith === "stones" ? state.spiritStones : state.tickets;
+if (balance < cost) throw new Error(args.payWith === "stones" ? `靈石不足，需要 ${cost} 靈石` : `抽卡券不足，需要 ${cost} 張`);
 }
+const before = { stones: state.spiritStones, tickets: state.tickets, pool: state.cultivationPool, power: powerOf(state) };
+if (args.payWith === "stones") state.spiritStones -= cost;
+else state.tickets -= cost;
 const drawn: Item[] = [];
-for (let i = 0; i < args.count; i++) {
-// 十連最後一抽保底寶品以上（前九抽皆低於寶品時）
-const force = args.count === 10 && i === 9 && !drawn.some((d) => RARITIES.indexOf(d.rarity as Rarity) >= 2)
+for (let i = 0; i < count; i++) {
+// 每滿十抽的最後一抽保底寶品以上（該十抽前九抽皆低於寶品時），與逐次十連一致
+const blockStart = i - (i % 10);
+const force = i % 10 === 9 && !drawn.slice(blockStart).some((d) => RARITIES.indexOf(d.rarity as Rarity) >= 2)
 ? "寶品" as Rarity : undefined;
-drawn.push({...drawOne(state, force)});
+drawn.push({ ...drawOne(state, force) });
 }
-let copied = false;
 const notices: string[] = [];
-if (state.systemType === "複製系統" && Math.random() < 0.25 && drawn.length) {
-const best = [...drawn].sort((a, b) => effPower(b) - effPower(a))[0];
-if (best) {
-const copy = gainItem(state, { name: best.name, type: best.type, rarity: best.rarity, desc: best.desc});
-copied = true;
-notices.push(`【複製系統】複製「${best.name}」${copy.autoUsed ? `：${copy.autoEffect}` : "，再得一件"}`);
+let copiedCount = 0;
+if (state.systemType === "複製系統") {
+// 每十抽（不足十抽的尾段亦算一段）各擲一次 25% 複製，與逐次抽一致
+const copiedNames: string[] = [];
+for (let seg = 0; seg < drawn.length; seg += 10) {
+if (Math.random() >= 0.25) continue;
+const best = [...drawn.slice(seg, seg + 10)].sort((a, b) => effPower(b) - effPower(a))[0];
+if (!best) continue;
+const copy = gainItem(state, { name: best.name, type: best.type, rarity: best.rarity, desc: best.desc });
+copiedCount += 1;
+copiedNames.push(count > 10 ? `「${best.name}」` : `「${best.name}」${copy.autoUsed ? `：${copy.autoEffect}` : "，再得一件"}`);
 }
+if (copiedNames.length) notices.push(`【複製系統】觸發 ${copiedCount} 次，複製${copiedNames.join("、")}`);
 }
+const bulk = count > 10;
 const autoUsed = drawn.filter((d) => d.autoKind === "use");
 if (autoUsed.length) {
-notices.push(`💊 自動服用 ${autoUsed.length} 件：${autoUsed.map((d) => `${d.name}（${d.autoEffect}）`).join("、")}`);
+notices.push(bulk
+? `💊 自動服用 ${autoUsed.length} 件（修為入修為池，推進劇情時釋放）`
+: `💊 自動服用 ${autoUsed.length} 件：${autoUsed.map((d) => `${d.name}（${d.autoEffect}）`).join("、")}`);
 }
 const decomposed = drawn.filter((d) => d.autoKind === "decompose");
 if (decomposed.length) {
-notices.push(`♻️ 凡品自動分解 ${decomposed.length} 件：${decomposed.map((d) => `${d.name}（${d.autoEffect}）`).join("、")}`);
+notices.push(bulk
+? `♻️ 凡品自動分解 ${decomposed.length} 件`
+: `♻️ 凡品自動分解 ${decomposed.length} 件：${decomposed.map((d) => `${d.name}（${d.autoEffect}）`).join("、")}`);
 }
-for (const d of drawn.filter((x) => x.autoKind === "fuse")) {
-notices.push(`🌱 ${d.name}自動融合：${d.autoEffect}（常駐生效，不進背包）`);
-}
-for (const d of drawn.filter((x) => x.autoKind === "convert")) {
-notices.push(`🔁 ${d.name}：${d.autoEffect}`);
-}
+const fused = drawn.filter((x) => x.autoKind === "fuse");
+if (bulk) {
+if (fused.length) notices.push(`🌱 靈根自動融合 ${fused.length} 件（常駐生效，不進背包）`);
+const converted = drawn.filter((x) => x.autoKind === "convert");
+if (converted.length) notices.push(`🔁 已擁有轉化成長 ${converted.length} 件`);
+const overflow = drawn.filter((x) => x.autoEffect.includes("保底") && x.autoEffect.includes("溢出轉成長精華"));
+if (overflow.length) notices.push(`🌟 保底溢出轉成長精華 ${overflow.length} 次`);
+} else {
+for (const d of fused) notices.push(`🌱 ${d.name}自動融合：${d.autoEffect}（常駐生效，不進背包）`);
+for (const d of drawn.filter((x) => x.autoKind === "convert")) notices.push(`🔁 ${d.name}：${d.autoEffect}`);
 for (const d of drawn.filter((x) => x.autoEffect.includes("保底") && x.autoEffect.includes("溢出轉成長精華"))) {
-notices.push(`🌟 ${d.name}（${d.rarity}）：${d.autoEffect.split("；").find((s) => s.includes("溢出轉成長精華")) ?? d.autoEffect}`);
+notices.push(`🌟 ${d.name}（${d.rarity}）：${d.autoEffect.split("；").find((x) => x.includes("溢出轉成長精華")) ?? d.autoEffect}`);
 }
-bumpTasks(state, "draws", args.count);
+}
+// 抽卡任務分段結算：全部抽完的任務獎勵與逐次十連一致，不被一次吞掉
+for (let done = 0; done < count; done += 10) {
+bumpTasks(state, "draws", Math.min(10, count - done));
 notices.push(...settleTasks(state));
+}
 checkAchievements(state);
 await saveState(ctx, state);
-return { state, drawn, copied, notices};
+const rarityCounts: Record<string, number> = {};
+for (const d of drawn) rarityCounts[d.rarity] = (rarityCounts[d.rarity] ?? 0) + 1;
+return {
+state, drawn, copied: copiedCount > 0, notices,
+summary: {
+count, cost, payWith: args.payWith, rarityCounts,
+netStones: state.spiritStones - before.stones,
+netTickets: state.tickets - before.tickets,
+poolGain: state.cultivationPool - before.pool,
+powerGain: powerOf(state) - before.power,
+copiedCount,
+},
+};
 },
 }),
 
@@ -2397,7 +2452,7 @@ async handler(ctx, args) {
 const state = await loadState(ctx);
 if (!state) throw new Error("尚無存檔，請先開局");
 const scale = 1 + majorOf(state.realmIdx);
-const valueOf = (i: Item) => (i.rarity === "凡品" ? 15 : i.rarity === "靈品" ? 25 : i.rarity === "寶品" ? 75 : 250) * scale;
+const valueOf = (i: Item) => (i.rarity === "凡品" ? 5 : i.rarity === "靈品" ? 10 : i.rarity === "寶品" ? 30 : 100) * scale;
 let stones = 0;
 let count = 0;
 if (args.lowRarityBulk) {

@@ -4,6 +4,7 @@ import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
 
 type GameData = ApiResponse<typeof api, "getGame">;
+type DrawSummary = ApiResponse<typeof api, "drawCards">["summary"];
 type GameState = NonNullable<GameData["state"]>;
 type Item = GameState["inventory"][number];
 
@@ -144,7 +145,7 @@ function medianMs(arr: number[]): number {
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
 }
-// B版收斂：莽/穩/騷不分叉劇情，開頭風格句由前端模板插入（不重跑模型）
+// 收斂式單預生成：莽/穩/騷不分叉劇情，開頭風格句由前端模板插入（不重跑模型）
 const STYLE_OPENERS: Record<string, string[]> = {
   "莽": [
     "你一步踏出，氣息轟然炸開：「廢話少說，要打就打！」",
@@ -194,6 +195,7 @@ export function App() {
   const [drawCopied, setDrawCopied] = useState(false);
   const [drawModalOpen, setDrawModalOpen] = useState(false);
   const [drawNotices, setDrawNotices] = useState<string[]>([]);
+  const [drawSummary, setDrawSummary] = useState<DrawSummary | null>(null);
   const [prepDrawLog, setPrepDrawLog] = useState<Item[]>([]);
   const [inherited, setInherited] = useState<string | null>(null);
   const [pendingChoice, setPendingChoice] = useState<string | null>(null);
@@ -211,7 +213,7 @@ export function App() {
   const [tribResult, setTribResult] = useState<ApiResponse<typeof api, "resolveTribulation">["result"] | null>(null);
   const [breakthroughAnim, setBreakthroughAnim] = useState<{ realmIdx: number; layers: number } | null>(null);
   const prevRealmRef = useRef<number | null>(null);
-  // B版收斂式單預生成：劇情一顯示就在背景推演下一集單一主線，推進時直接命中
+  // 收斂式單預生成：劇情一顯示就在背景推演下一集單一主線，推進時直接命中
   const prefetchRef = useRef<{ turn: number; promise: Promise<unknown> } | null>(null);
   const [waitingPrefetch, setWaitingPrefetch] = useState(false);
   const [prefetchStatus, setPrefetchStatus] = useState<"idle" | "generating" | "ready">("idle");
@@ -295,10 +297,10 @@ export function App() {
     onError: onErr,
   });
   const draw = useMutation({
-    mutationFn: (args: { count: 1 | 10; payWith: "stones" | "tickets" }) => api.drawCards(args),
+    mutationFn: (args: { count: 1 | 10 | "all"; payWith: "stones" | "tickets" }) => api.drawCards(args),
     onSuccess: (r) => {
       setState(r.state); setDrawn(r.drawn); setDrawCopied(r.copied);
-      setDrawNotices(r.notices); setDrawModalOpen(true);
+      setDrawNotices(r.notices); setDrawSummary(r.summary); setDrawModalOpen(true);
     },
     onError: onErr,
   });
@@ -445,8 +447,8 @@ export function App() {
         />
       )}
       {drawModalOpen && drawn && drawn.length > 0 && (
-        <DrawResultModal drawn={drawn} copied={drawCopied} notices={drawNotices}
-          onClose={() => { setDrawModalOpen(false); setDrawn(null); setDrawNotices([]); setDrawCopied(false); }} />
+        <DrawResultModal drawn={drawn} copied={drawCopied} notices={drawNotices} summary={drawSummary}
+          onClose={() => { setDrawModalOpen(false); setDrawn(null); setDrawNotices([]); setDrawCopied(false); setDrawSummary(null); }} />
       )}
       {toast && (
         <div className="notice-in fixed inset-x-4 top-safe-offset-4 z-50 mx-auto max-w-md rounded-xl border border-[rgba(232,182,76,0.6)] bg-[#171207] px-4 py-3 text-center text-sm text-[#ffd75e] shadow-lg" role="status">
@@ -1368,7 +1370,7 @@ function TribulationOverlay(props: {
 // ---------- 推演等待畫面 ----------
 const WAIT_TIPS = [
   "【系統】選什麼都爽：三個選項每集依劇情生成，殊途同歸回同一主線，差別在爽法與獎勵。",
-  "【系統】獎池品級隨境界解鎖：煉氣封頂寶品、築基仙品低機率、金丹正常、元嬰起神品——修為與章節俱進，別指望煉氣抽東皇鐘。十連保底寶品，50 抽保底不超過當前上限，溢出轉成長精華。",
+  "【系統】獎池品級隨境界解鎖：煉氣封頂寶品、築基仙品低機率、金丹正常、元嬰起神品——修為與章節俱進，別指望煉氣抽東皇鐘。每十抽保底寶品，50 抽保底不超過當前上限，溢出轉成長精華。抽卡左邊 10 抽、右邊全部抽完，不夠 10 抽才單抽。抽卡券獎池抽不到，只由任務與劇情獎勵領取。",
   "【系統】丹藥抽到自動服用入帳，不囤背包；符籙留著戰前準備用。",
   "【系統】築基不扛雷（築基丹/三關試煉，天道築基獎勵更高）；金丹起雷劫，元嬰起雷劫＋心魔雙考，怎麼渡都贏。",
   "【系統】任務完成自動結算領獎，不用手動領；打臉任務獎勵最肥。",
@@ -2160,7 +2162,7 @@ function PrepScreen(props: {
   state: GameState; shop: ShopItem[];
   option: GameState["options"][number] | undefined;
   prepItemIds: string[]; prepDrawnNames: string[]; onToggleItem: (id: string) => void;
-  prepDrawLog: Item[]; drawing: boolean; onDraw: (count: 1 | 10, payWith: "stones" | "tickets") => void;
+  prepDrawLog: Item[]; drawing: boolean; onDraw: (count: 1 | 10 | "all", payWith: "stones" | "tickets") => void;
   onBuy: (id: string) => void; buying: boolean;
   onBack: () => void; onAdvance: (skip: boolean) => void; advancing: boolean;
 }) {
@@ -2169,6 +2171,14 @@ function PrepScreen(props: {
   const priceScale = 1 + majorOf(state.realmIdx);
   const singleCost = Math.round(100 * priceScale * (discount ? 0.8 : 1));
   const tenCost = Math.round(900 * priceScale * (discount ? 0.8 : 1));
+  // 全部抽完：十連價優先、餘數單抽價（與伺服器一致）
+  const affordable = (balance: number, tenPrice: number, singlePrice: number) => {
+    const tens = Math.floor(balance / tenPrice);
+    const singles = Math.floor((balance - tens * tenPrice) / singlePrice);
+    return { count: tens * 10 + singles, cost: tens * tenPrice + singles * singlePrice };
+  };
+  const allStones = affordable(state.spiritStones, tenCost, singleCost);
+  const allTickets = affordable(state.tickets, 9, 1);
   const [showAllItems, setShowAllItems] = useState(false);
   const rarityRank: Record<string, number> = { "神品": 0, "仙品": 1, "寶品": 2, "靈品": 3, "凡品": 4 };
   const prepItems = [...state.inventory].sort((a, b) =>
@@ -2210,30 +2220,60 @@ function PrepScreen(props: {
           <span className="text-[var(--dim)]">品級隨境界解鎖，修為與章節俱進・下一階段：{pool.nextHint}</span>
         </p> ); })()}
         <p className="mt-1 text-xs text-[var(--dim)]">
-          新抽到的卡效果會在結算兌現，劇情只點名一件關鍵道具。十連保底寶品以上・已累積 {state.pity}/50 抽（50 抽保底{poolInfo(state.realmIdx).cap === "神品" ? "仙品以上" : `${poolInfo(state.realmIdx).cap}，溢出轉成長精華`}）
-          {discount ? "・抽獎系統八折中" : ""}{priceScale > 1 ? `・抽卡價隨境界 x${priceScale}` : ""}
+          新抽到的卡效果會在結算兌現，劇情只點名一件關鍵道具。每十抽保底寶品以上・已累積 {state.pity}/50 抽（50 抽保底{poolInfo(state.realmIdx).cap === "神品" ? "仙品以上" : `${poolInfo(state.realmIdx).cap}，溢出轉成長精華`}）
+          {discount ? "・抽獎系統八折中" : ""}{priceScale > 1 ? `・抽卡價隨境界 x${priceScale}` : ""}・抽卡券只由任務/劇情領取，獎池不產券
         </p>
         <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-          <button type="button" disabled={props.drawing || state.spiritStones < singleCost}
-            onClick={() => props.onDraw(1, "stones")}
-            className="rounded-xl border border-[rgba(232,182,76,0.6)] py-2.5 text-sm font-bold text-[var(--accent)] disabled:opacity-40">
-            靈石單抽（💎 {singleCost}）
-          </button>
-          <button type="button" disabled={props.drawing || state.spiritStones < tenCost}
-            onClick={() => props.onDraw(10, "stones")}
-            className="font-display rounded-xl bg-[var(--accent)] py-2.5 font-black text-[var(--on-accent)] shadow-[0_0_20px_rgba(232,182,76,0.3)] disabled:opacity-40">
-            靈石十連抽（💎 {tenCost}）
-          </button>
-          <button type="button" disabled={props.drawing || state.tickets < 1}
-            onClick={() => props.onDraw(1, "tickets")}
-            className="rounded-xl border border-[var(--border)] py-2.5 text-sm disabled:opacity-40">
-            抽卡券單抽（🎟 1）
-          </button>
-          <button type="button" disabled={props.drawing || state.tickets < 9}
-            onClick={() => props.onDraw(10, "tickets")}
-            className="rounded-xl border border-[rgba(232,182,76,0.6)] py-2.5 text-sm font-bold text-[var(--accent)] disabled:opacity-40">
-            抽卡券十連（🎟 9）
-          </button>
+          {state.spiritStones >= tenCost ? (
+            <>
+              <button type="button" disabled={props.drawing}
+                onClick={() => props.onDraw(10, "stones")}
+                aria-label={`靈石10抽，花費 ${tenCost} 靈石`}
+                className="font-display rounded-xl bg-[var(--accent)] px-2 py-2.5 font-black leading-tight text-[var(--on-accent)] shadow-[0_0_20px_rgba(232,182,76,0.3)] disabled:opacity-40">
+                靈石10抽
+                <span className="block text-xs font-bold opacity-80">💎 {tenCost}</span>
+              </button>
+              <button type="button" disabled={props.drawing}
+                onClick={() => props.onDraw("all", "stones")}
+                aria-label={`靈石全部抽完，共 ${allStones.count} 抽，花費 ${allStones.cost} 靈石`}
+                className="font-display rounded-xl border-2 border-[var(--jade)] bg-[rgba(63,216,199,0.1)] px-2 py-2.5 font-black leading-tight text-[var(--jade)] disabled:opacity-40">
+                靈石全部抽完
+                <span className="block text-xs font-bold opacity-90">{allStones.count} 抽・💎 {allStones.cost}</span>
+              </button>
+            </>
+          ) : (
+            <button type="button" disabled={props.drawing || state.spiritStones < singleCost}
+              onClick={() => props.onDraw(1, "stones")}
+              aria-label={`靈石單抽，花費 ${singleCost} 靈石`}
+              className="col-span-2 rounded-xl border border-[rgba(232,182,76,0.6)] py-2.5 text-sm font-bold text-[var(--accent)] disabled:opacity-40">
+              靈石單抽（💎 {singleCost}）{state.spiritStones < singleCost ? "・靈石不足" : `・再 ${tenCost - state.spiritStones} 靈石可十抽`}
+            </button>
+          )}
+          {state.tickets >= 9 ? (
+            <>
+              <button type="button" disabled={props.drawing}
+                onClick={() => props.onDraw(10, "tickets")}
+                aria-label="抽卡券10抽，花費 9 張抽卡券"
+                className="font-display rounded-xl border border-[rgba(232,182,76,0.6)] px-2 py-2.5 font-black leading-tight text-[var(--accent)] disabled:opacity-40">
+                抽卡券10抽
+                <span className="block text-xs font-bold opacity-80">🎟 9</span>
+              </button>
+              <button type="button" disabled={props.drawing}
+                onClick={() => props.onDraw("all", "tickets")}
+                aria-label={`抽卡券全部抽完，共 ${allTickets.count} 抽，花費 ${allTickets.cost} 張抽卡券`}
+                className="font-display rounded-xl border-2 border-[var(--jade)] bg-[rgba(63,216,199,0.1)] px-2 py-2.5 font-black leading-tight text-[var(--jade)] disabled:opacity-40">
+                抽卡券全部抽完
+                <span className="block text-xs font-bold opacity-90">{allTickets.count} 抽・🎟 {allTickets.cost}</span>
+              </button>
+            </>
+          ) : (
+            <button type="button" disabled={props.drawing || state.tickets < 1}
+              onClick={() => props.onDraw(1, "tickets")}
+              aria-label="抽卡券單抽，花費 1 張抽卡券"
+              className="col-span-2 rounded-xl border border-[var(--border)] py-2.5 text-sm disabled:opacity-40">
+              抽卡券單抽（🎟 1）{state.tickets < 1 ? "・抽卡券不足" : `・再 ${9 - state.tickets} 張可十抽`}
+            </button>
+          )}
         </div>
         {state.spiritStones < singleCost && state.tickets < 1 && (
           <p className="mt-2.5 text-xs text-[var(--dim)]">靈石與抽卡券都不足——推進劇情、完成任務就能賺回來。</p>
@@ -2323,17 +2363,34 @@ function bestRarity(items: Item[]): string {
   return [...items].sort((a, b) => (RARITY_RANK[a.rarity] ?? 9) - (RARITY_RANK[b.rarity] ?? 9))[0]?.rarity ?? "凡品";
 }
 
-function DrawResultModal(props: { drawn: Item[]; copied: boolean; notices: string[]; onClose: () => void }) {
+function DrawResultModal(props: { drawn: Item[]; copied: boolean; notices: string[]; summary: DrawSummary | null; onClose: () => void }) {
   const { drawn } = props;
   const single = drawn.length === 1;
+  const bulk = drawn.length > 10;
+  const summary = props.summary;
+  // 全部抽完彙總：高品級（寶品以上）依名稱分組計數
+  const highGroups = (() => {
+    const map = new Map<string, { name: string; rarity: string; type: string; count: number }>();
+    for (const d of drawn) {
+      if ((RARITY_RANK[d.rarity] ?? 9) > 2) continue;
+      const key = `${d.rarity}|${d.name}`;
+      const g = map.get(key);
+      if (g) g.count += 1;
+      else map.set(key, { name: d.name, rarity: d.rarity, type: d.type, count: 1 });
+    }
+    return [...map.values()].sort((a, b) =>
+      (RARITY_RANK[a.rarity] ?? 9) - (RARITY_RANK[b.rarity] ?? 9) || b.count - a.count);
+  })();
   const used = drawn.filter((d) => d.autoKind === "use").length;
   const decomposed = drawn.filter((d) => d.autoKind === "decompose").length;
   const fused = drawn.filter((d) => d.autoKind === "fuse").length;
   const converted = drawn.filter((d) => d.autoKind === "convert").length;
   const kept = drawn.length - used - decomposed - fused - converted;
-  const title = drawn.some((d) => d.rarity === "神品") ? "🌟 神品降世！天道震動！"
-    : drawn.some((d) => d.rarity === "仙品") ? "✨ 仙品出世！"
-    : single ? "抽卡結果" : `十連結果・最高${bestRarity(drawn)}`;
+  const title = drawn.some((d) => d.rarity === "神品") ? `🌟 神品降世！天道震動！${bulk ? `（共 ${drawn.length} 抽）` : ""}`
+    : drawn.some((d) => d.rarity === "仙品") ? `✨ 仙品出世！${bulk ? `（共 ${drawn.length} 抽）` : ""}`
+    : single ? "抽卡結果"
+    : bulk ? `全部抽完・共 ${drawn.length} 抽・最高${bestRarity(drawn)}`
+    : `10抽結果・最高${bestRarity(drawn)}`;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") props.onClose(); };
     window.addEventListener("keydown", onKey);
@@ -2357,13 +2414,58 @@ function DrawResultModal(props: { drawn: Item[]; copied: boolean; notices: strin
           {converted > 0 ? `・🔁 ${converted} 件已擁有轉化成長` : ""}
           {decomposed > 0 ? `・♻️ ${decomposed} 件凡品自動分解` : ""}
         </p>
-        {props.copied && <p className="mt-1 text-xs text-[var(--jade)]">【複製系統】觸發！最強的一張已複製一份。</p>}
-        {single ? (
+        {props.copied && !bulk && <p className="mt-1 text-xs text-[var(--jade)]">【複製系統】觸發！最強的一張已複製一份。</p>}
+        {bulk ? (
+          <div aria-label="全部抽完彙總">
+            <div className="mt-3 flex flex-wrap gap-1.5" aria-label="品級統計">
+              {["神品", "仙品", "寶品", "靈品", "凡品"].map((r) => {
+                const n = summary?.rarityCounts[r] ?? drawn.filter((d) => d.rarity === r).length;
+                const style = RARITY_STYLE[r] ?? RARITY_STYLE["凡品"] as { text: string; border: string; bg: string };
+                return (
+                  <span key={r} className="rounded-lg border px-2.5 py-1 text-sm font-black"
+                    style={{ color: style.text, borderColor: style.border, background: style.bg, opacity: n > 0 ? 1 : 0.35 }}>
+                    {r} x{n}
+                  </span>
+                );
+              })}
+            </div>
+            {summary && (
+              <p className="mt-2.5 rounded-lg bg-black/30 px-3 py-2 text-xs leading-relaxed" aria-label="總收益">
+                花費 {summary.payWith === "stones" ? `💎 ${summary.cost} 靈石` : `🎟 ${summary.cost} 張抽卡券`}
+                {summary.payWith === "stones"
+                  ? `・回收 💎 ${summary.netStones + summary.cost}・淨消耗 💎 ${-summary.netStones}`
+                  : `・回收 💎 ${summary.netStones} 靈石${summary.netTickets + summary.cost > 0 ? `・🎟 +${summary.netTickets + summary.cost}` : ""}`}
+                {summary.poolGain > 0 ? `・修為池 +${summary.poolGain}` : ""}
+                {summary.powerGain > 0 ? `・戰力 +${formatPower(summary.powerGain)}` : ""}
+              </p>
+            )}
+            {highGroups.length > 0 ? (
+              <div className="mt-3" aria-label="高品級列表">
+                <p className="text-xs font-bold text-[var(--dim)]">寶品以上（{highGroups.reduce((a, g) => a + g.count, 0)} 件）</p>
+                <ul className="mt-1.5 grid gap-1">
+                  {highGroups.map((g) => {
+                    const style = RARITY_STYLE[g.rarity] ?? RARITY_STYLE["凡品"] as { text: string; border: string; bg: string };
+                    return (
+                      <li key={`${g.rarity}-${g.name}`}
+                        className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+                        style={{ borderColor: style.border, background: `linear-gradient(170deg, ${style.bg}, rgba(0,0,0,0.35))` }}>
+                        <span className="font-display text-sm font-black" style={{ color: style.text }}>{g.name}</span>
+                        <span className="shrink-0 text-[11px]" style={{ color: style.text }}>{g.rarity}・{g.type}{g.count > 1 ? ` x${g.count}` : ""}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-[var(--dim)]">本批沒有寶品以上——保底精華與回收已入帳，推進劇情再戰。</p>
+            )}
+          </div>
+        ) : single ? (
           <div className="mx-auto mt-3 max-w-[230px]">
             {drawn[0] && <ItemCard item={drawn[0]} index={0} big />}
           </div>
         ) : (
-          <div className="mt-3 grid grid-cols-5 gap-1.5" aria-label="十連抽結果">
+          <div className="mt-3 grid grid-cols-5 gap-1.5" aria-label="10抽結果">
             {drawn.map((item, i) => {
               const style = RARITY_STYLE[item.rarity] ?? RARITY_STYLE["凡品"] as { text: string; border: string; bg: string };
               return (
@@ -2387,7 +2489,7 @@ function DrawResultModal(props: { drawn: Item[]; copied: boolean; notices: strin
         )}
         {props.notices.length > 0 && (
           <ul className="mt-3 grid gap-1 text-xs leading-relaxed text-[var(--jade)]">
-            {props.notices.map((n) => <li key={n}>{n}</li>)}
+            {props.notices.map((n, i) => <li key={`${n}-${i}`}>{n}</li>)}
           </ul>
         )}
         <button type="button" onClick={props.onClose}
