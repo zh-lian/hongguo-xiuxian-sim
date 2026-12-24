@@ -1866,6 +1866,11 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
           </span>
           <span>修為 {state.cultivation}/{CULT_THRESHOLD}</span>
         </p>
+        {state.cultivationPool > 0 && (
+          <p className="mt-1 rounded-lg bg-[rgba(63,216,199,0.1)] px-2 py-1 text-xs text-[var(--jade)]" aria-label={`修為池 ${state.cultivationPool}`}>
+            🏺 修為池 {state.cultivationPool}：丹藥修為先入池，推進劇情結算時釋放（每集最多破 3 層，跨大境界先過考驗），戰前準備嗑丹不直接跳境
+          </p>
+        )}
       </div>
 
       <div className="mt-1 grid grid-cols-3 gap-2 text-center sm:grid-cols-6">

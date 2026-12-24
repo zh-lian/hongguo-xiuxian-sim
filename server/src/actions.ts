@@ -14,6 +14,9 @@ export const LAYERS = 9;
 // 境界節奏（用戶定案）：小突破一集 1-3 層看機緣（劇情事件/丹藥/靈根倍率），不降速；
 // 每小層門檻 240，每集修為增量 270~720（封頂 720 保證最多連破 3 小層）。
 // 跨大境界不直接突破，先觸發雷劫考驗：描述越來越兇險，但一定會突破。
+// 丹藥修為先入修為池（cultivationPool），戰前準備狂抽嗑丹不直接破境、
+// 不跳過築基三關等考驗；只在推進劇情結算時依每集 1-3 層封頂釋放，
+// 溢出留池下集繼續，靈根倍率同理只放大入池量、不加速跳境。
 export const CULT_THRESHOLD = 240;
 const MAX_CULT_PER_EPISODE = 720;
 const MAX_CULT_PER_PILL = 220;
@@ -99,16 +102,16 @@ interface CardDef { name: string; type: ItemType; rarity: Rarity; desc: string}
 const CARD_POOL: CardDef[] = [
 // 凡品：保底也有用——全是即時入帳的消耗品，不囤背包、不丟人
 { name: "靈石袋", type: "消耗品", rarity: "凡品", desc: "打開就是靈石，自動入帳。"},
-{ name: "修為丹", type: "丹藥", rarity: "凡品", desc: "自動服用，修為直接漲一截。"},
+{ name: "修為丹", type: "丹藥", rarity: "凡品", desc: "自動服用，修為入池，推進劇情時釋放。"},
 { name: "抽卡券包", type: "消耗品", rarity: "凡品", desc: "拆開得抽卡券，自動入帳。"},
-{ name: "聚氣丹", type: "丹藥", rarity: "凡品", desc: "自動服用，修為精進。"},
-{ name: "回氣丹", type: "丹藥", rarity: "凡品", desc: "自動服用，回復氣血與修為。"},
+{ name: "聚氣丹", type: "丹藥", rarity: "凡品", desc: "自動服用，修為入池精進。"},
+{ name: "回氣丹", type: "丹藥", rarity: "凡品", desc: "自動服用，回復氣血，修為入池。"},
 { name: "爆裂符", type: "符籙", rarity: "凡品", desc: "戰前準備貼出去就炸，打臉加成。"},
 // 靈品（靈寵不低於寶品，低階小獸不進池）
 { name: "青元劍訣", type: "功法", rarity: "靈品", desc: "劍氣青碧，同階難敵。"},
 { name: "玄鐵飛劍", type: "法寶", rarity: "靈品", desc: "可御劍飛行，帥氣拉滿。"},
-{ name: "築基丹", type: "丹藥", rarity: "靈品", desc: "自動服用，修為大漲。"},
-{ name: "培元丹", type: "丹藥", rarity: "靈品", desc: "自動服用，固本培元。"},
+{ name: "築基丹", type: "丹藥", rarity: "靈品", desc: "自動服用，修為大漲入池。"},
+{ name: "培元丹", type: "丹藥", rarity: "靈品", desc: "自動服用，固本培元，修為入池。"},
 { name: "火靈根", type: "體質", rarity: "靈品", desc: "火系術法威力大增。"},
 { name: "寒玉佩", type: "法寶", rarity: "靈品", desc: "清心寧神，防走火入魔。"},
 { name: "疾風步", type: "功法", rarity: "靈品", desc: "跑得快，活得久。"},
@@ -116,17 +119,17 @@ const CARD_POOL: CardDef[] = [
 // 寶品
 { name: "九轉玄功殘篇", type: "功法", rarity: "寶品", desc: "肉身成聖之路的開端。"},
 { name: "紫金葫蘆", type: "法寶", rarity: "寶品", desc: "叫你一聲，你敢答應嗎？"},
-{ name: "結金丹", type: "丹藥", rarity: "寶品", desc: "自動服用，修為狂飆。"},
+{ name: "結金丹", type: "丹藥", rarity: "寶品", desc: "自動服用，修為狂飆入池。"},
 { name: "雷紋豹", type: "靈寵", rarity: "寶品", desc: "快如閃電，吼聲帶雷，戰力加成。"},
 { name: "青鸞幼鳥", type: "靈寵", rarity: "寶品", desc: "祥瑞青鸞，御風而行，戰力加成。"},
 { name: "天靈根", type: "體質", rarity: "寶品", desc: "修煉速度是常人數倍。"},
 { name: "聚寶盆（仿）", type: "法寶", rarity: "寶品", desc: "每日複製少許靈石，細水長流。"},
-{ name: "洗髓丹", type: "丹藥", rarity: "寶品", desc: "自動服用，洗經伐髓。"},
+{ name: "洗髓丹", type: "丹藥", rarity: "寶品", desc: "自動服用，洗經伐髓，修為入池。"},
 { name: "大衍神訣", type: "功法", rarity: "寶品", desc: "神識強大，料敵先機。"},
 // 仙品
 { name: "太上忘情錄", type: "功法", rarity: "仙品", desc: "太上忘情，近乎道。"},
 { name: "誅仙劍胚", type: "法寶", rarity: "仙品", desc: "殺伐之氣沖霄，未成形已令群仙膽寒。"},
-{ name: "九轉還魂丹", type: "丹藥", rarity: "仙品", desc: "自動服用，修為與氣血大補。"},
+{ name: "九轉還魂丹", type: "丹藥", rarity: "仙品", desc: "自動服用，修為入池與氣血大補。"},
 { name: "麒麟幼獸", type: "靈寵", rarity: "仙品", desc: "祥瑞之獸，氣運加身，戰力大增。"},
 { name: "混沌靈根", type: "體質", rarity: "仙品", desc: "五行俱全，萬法皆通——雜靈根的終極形態。"},
 { name: "山河社稷圖", type: "法寶", rarity: "仙品", desc: "圖中自成一界，種田修煉兩不誤。"},
@@ -220,6 +223,7 @@ const stateSchema = z.object({
 name: z.string(), origin: z.string(), systemType: z.string(),
 inheritedTalent: z.string().nullable(),
 realmIdx: z.number(), cultivation: z.number(),
+cultivationPool: z.number().default(0), // 修為池：丹藥修為先入池，推進劇情結算時依每集 1-3 層封頂釋放
 layerVersion: z.number().default(1),
 spiritStones: z.number(), luck: z.number(), reputation: z.number(),
 hp: z.number(), maxHp: z.number(), age: z.number(), lifespanLeft: z.number(),
@@ -956,34 +960,46 @@ const table: [number, string, string, string][] = [
 const [bolts, boltName, boltColor, dangerLabel] = table[Math.min(toMajor, table.length - 1)] ?? table[2] as [number, string, string, string];
 return { bolts, boltName, boltColor, dangerLabel };
 }
-interface SettleResult { breakthrough: string | null; ticketsGain: number; tribulationTriggered: string | null }
-// 修為結算：小層直接突破；跨大境界修為滿只觸發雷劫考驗（pendingTribulation），
-// 渡劫成功（resolveTribulation）才真正跨境。待渡期間溢出修為存 overflow，渡後入帳不浪費。
+interface SettleResult { breakthrough: string | null; ticketsGain: number; tribulationTriggered: string | null; poolBefore: number; poolAfter: number }
+// 修為結算（只在推進劇情 applyTurn 呼叫）：修為池在此釋放，小層突破每集封頂 3 層
+// （episodeRealmCap＝本集起始境界+3，跨大境界考驗觸發也計入封頂，渡劫跨境後
+// 不再釋放池中修為連破）；跨大境界修為滿只觸發考驗（pendingTribulation），
+// 渡劫成功（resolveTribulation）才真正跨境，丹藥無法跳過。封頂/考驗外的溢出
+// 全數回存修為池，下集繼續釋放，不轉靈石、不浪費。
 function settleCultivation(state: GameState): SettleResult {
 let breakthrough: string | null = null;
 let ticketsGain = 0;
 let tribulationTriggered: string | null = null;
+const poolBefore = state.cultivationPool;
 if (state.pendingTribulation) {
+// 待渡期間不結算突破：超出滿格的部分回存修為池，渡後下集釋放
 const over = Math.max(0, state.cultivation - CULT_THRESHOLD);
-state.pendingTribulation.overflow = Math.min(480, state.pendingTribulation.overflow + over);
+state.cultivationPool += over;
 state.cultivation = Math.min(state.cultivation, CULT_THRESHOLD);
-return { breakthrough, ticketsGain, tribulationTriggered };
+return { breakthrough, ticketsGain, tribulationTriggered, poolBefore, poolAfter: state.cultivationPool };
 }
+// 保底封頂：就算呼叫端忘了設本集上限，也最多連破 3 層
+if (state.episodeRealmCap === null) state.episodeRealmCap = state.realmIdx + 3;
+// 釋放修為池：與本集劇情修為合併結算，封頂外的部分再回存池中
+state.cultivation += state.cultivationPool;
+state.cultivationPool = 0;
 while (state.cultivation >= CULT_THRESHOLD && state.realmIdx < REALMS.length * LAYERS) {
 const nextIdx = state.realmIdx + 1;
-// 每集最多連破 3 小層（含丹藥機緣）：到頂後溢出修為轉靈石，不浪費也不超速
-if (state.episodeRealmCap !== null && nextIdx > state.episodeRealmCap && !isMajorGate(nextIdx)) {
+// 每集最多連破 3 小層（含丹藥池釋放與考驗觸發）：到頂後溢出回存修為池
+if (state.episodeRealmCap !== null && nextIdx > state.episodeRealmCap) {
 const excess = state.cultivation - (CULT_THRESHOLD - 1);
-state.spiritStones += excess * 5 * (1 + majorOf(state.realmIdx));
+state.cultivationPool += excess;
 state.cultivation = CULT_THRESHOLD - 1;
 break;
 }
 if (isMajorGate(nextIdx)) {
 const kind = tribulationKindFor(nextIdx);
+// 考驗外的溢出修為回存修為池（不再塞 overflow 轉靈石），渡後下集釋放
+state.cultivationPool += Math.max(0, state.cultivation - CULT_THRESHOLD);
 state.pendingTribulation = {
 kind, fromRealmIdx: state.realmIdx, toRealmIdx: nextIdx,
 targetRealm: realmName(nextIdx),
-overflow: Math.min(480, state.cultivation - CULT_THRESHOLD),
+overflow: 0,
 triggeredTurn: state.turn,
 ...tribulationProfile(nextIdx, kind),
 };
@@ -1001,18 +1017,18 @@ ticketsGain += 1;
 breakthrough = realmName(state.realmIdx);
 }
 if (state.cultivation < 0) state.cultivation = 0;
-return { breakthrough, ticketsGain, tribulationTriggered };
+return { breakthrough, ticketsGain, tribulationTriggered, poolBefore, poolAfter: state.cultivationPool };
 }
 
-// 修為入帳＋突破結算（服丹/自動服用共用）
-function applyCultivationGain(state: GameState, gain: number): SettleResult {
-state.cultivation += gain;
-const result = settleCultivation(state);
-state.tickets += result.ticketsGain;
-return result;
+// 丹藥修為入池（服丹/自動服用共用）：只累積、不突破，
+// 突破只在推進劇情結算（settleCultivation）發生，戰前準備嗑丹不跳境。
+function bankCultivation(state: GameState, gain: number): number {
+state.cultivationPool += gain;
+return state.cultivationPool;
 }
 
-// 消耗品/丹藥即時結算，不進背包囤積；丹藥修為乘靈根倍率並分經驗餵靈寵
+// 消耗品/丹藥即時結算，不進背包囤積；丹藥修為乘靈根倍率後入修為池
+// （不直接突破，推進劇情結算時才依封頂釋放），並分經驗餵靈寵
 function consumeEffect(state: GameState, def: { name: string; type: string; rarity: string }): string {
 const scale = 1 + majorOf(state.realmIdx);
 if (def.name.includes("靈石袋")) {
@@ -1028,7 +1044,7 @@ const cult = Math.min(MAX_CULT_PER_PILL, Math.round((PILL_CULT[def.rarity] ?? 20
 const power = RARITY_POWER[(def.rarity as Rarity)] ?? 5;
 state.hp = clamp(state.hp + power * 2, 0, state.maxHp);
 bumpTasks(state, "cultivation", cult);
-const { breakthrough, tribulationTriggered } = applyCultivationGain(state, cult);
+const poolAfter = bankCultivation(state, cult);
 let petNote = "";
 const pet = [...state.inventory].filter((i) => i.type === "靈寵")
 .sort((a, b) => effPower(b) - effPower(a))[0];
@@ -1041,9 +1057,7 @@ if (pet.level >= MAX_ITEM_LEVEL) pet.exp = 0;
 petNote = leveled ? `，${pet.name}升至 +${pet.level}${pet.level >= MAX_ITEM_LEVEL ? "・滿級" : ""}（戰力 ${effPower(pet)}）`
 : pet.level >= MAX_ITEM_LEVEL ? `，${pet.name}已滿級` : `，${pet.name}經驗 +${expGain}`;
 }
-return (tribulationTriggered && state.pendingTribulation
-? `修為 +${cult}，${tribulationTriggered}將至！${tribulationTriggered === "築基試煉" ? "過三關即築基" : "渡劫成功即突破"}至${state.pendingTribulation.targetRealm}`
-: breakthrough ? `修為 +${cult}，突破至${breakthrough}！` : `修為 +${cult}，氣血回復`) + petNote;
+return `修為 +${cult} 入修為池（池中 ${poolAfter}，推進劇情時釋放突破），氣血回復` + petNote;
 }
 
 // 取得物品總入口，依道具分類結算：
@@ -1394,10 +1408,11 @@ const copy = gainItem(state, def);
 itemName = `${def.name}（複製觸發：${copy.autoUsed ? copy.autoEffect : "再得一件"}）`;
 }
 }
-// 突破結算：小層突破送抽卡券＋全屏動畫；跨大境界修為滿只觸發雷劫，渡劫成功才跨境
+// 突破結算（全遊戲唯一突破點）：釋放修為池與本集修為合併結算，每集封頂 3 層；
+// 小層突破送抽卡券＋全屏動畫；跨大境界修為滿只觸發考驗，渡劫成功才跨境，
+// 封頂/考驗外溢出回存修為池下集繼續（戰前準備嗑丹只入池、不破境）。
 const settled = settleCultivation(state);
 state.episodeRealmCap = null;
-// 丹藥機緣先突破時主結算可能無突破，仍要報出本集最終境界給動畫/橫幅
 const breakthrough = settled.breakthrough
 ?? (state.realmIdx > realmStart ? realmName(state.realmIdx) : null);
 let ticketsGain = settled.ticketsGain;
@@ -1444,6 +1459,8 @@ const powerGain = Math.max(1, powerOf(state) - powerBefore);
 const rewards = [
 ...(prep && prep.labels.length? [`附加條件：${prep.labels.join("、")}`]: []),
 `修為 +${cultDelta}`,
+...(settled.poolBefore > 0 || settled.poolAfter > 0
+? [`🏺 修為池釋放突破（每集封頂 3 層），池中還剩 ${settled.poolAfter}，下集繼續釋放`]: []),
 `靈石 +${stonesDelta}`,
 state.route === "魔修" ? `魔威 +${repDelta}` : `聲望 +${repDelta}`,
 `氣運 +${luckDelta}`,
@@ -1626,7 +1643,7 @@ const originBonus: Record<string, Partial<GameState>> = {
 const state: GameState = {
 name: args.name, origin: args.origin, systemType: args.systemType,
 inheritedTalent: args.inheritedTalent,
-realmIdx: 0, cultivation: 0, layerVersion: 3,
+realmIdx: 0, cultivation: 0, cultivationPool: 0, layerVersion: 3,
 spiritStones: 500, luck: 10, reputation: 0,
 hp: 100, maxHp: 100, age: 16, lifespanLeft: 70,
 route: args.origin === "宗門團寵小師弟" ? "正派"
@@ -2293,7 +2310,7 @@ return { state, drawn, copied, notices};
 }),
 
 useItem: defineAction({
-description: "手動服用一顆背包中的丹藥或消耗品（自動服用開啟時新獲得的會即時入帳，這是給舊庫存與關閉自動時用）。",
+description: "手動服用一顆背包中的丹藥或消耗品，修為入修為池、推進劇情結算時才釋放突破（自動服用開啟時新獲得的會即時入池，這是給舊庫存與關閉自動時用）。",
 request: z.object({ itemId: z.string().min(1)}),
 response: z.object({ state: stateSchema, message: z.string()}),
 async handler(ctx, args) {
@@ -2405,7 +2422,7 @@ return { state, message: `♻️ 分解 ${count} 件物品，靈石 +${stones}` 
 }),
 
 useAllConsumables: defineAction({
-description: "一鍵服用背包中全部丹藥與消耗品，效果即時入帳。",
+description: "一鍵服用背包中全部丹藥與消耗品，修為入修為池、推進劇情結算時依每集 1-3 層封頂釋放，不直接破境。",
 request: z.object({}),
 response: z.object({ state: stateSchema, message: z.string() }),
 async handler(ctx) {
@@ -2435,7 +2452,7 @@ const state = await loadState(ctx);
 if (!state) throw new Error("尚無存檔，請先開局");
 state.autoUseConsumables = args.enabled;
 await saveState(ctx, state);
-return { state, message: args.enabled ? "💊 自動服用已開啟：抽到或買到的丹藥消耗品即時入帳" : "自動服用已關閉：丹藥會進背包，手動服用" };
+return { state, message: args.enabled ? "💊 自動服用已開啟：抽到或買到的丹藥消耗品即時入修為池，推進劇情時釋放突破" : "自動服用已關閉：丹藥會進背包，手動服用" };
 },
 }),
 
