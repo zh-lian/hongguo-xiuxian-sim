@@ -1560,10 +1560,10 @@ function StartScreen(props: {
     <main className="mx-auto w-full max-w-2xl px-4 pb-10 pt-6">
       <div className="text-center">
         <div className="text-4xl text-[var(--accent)]" aria-hidden>☯</div>
-        <h1 className="font-display mt-2 text-3xl font-black tracking-wide">修仙系統模擬器 <span className="align-middle text-base text-[var(--jade)]">B版</span></h1>
+        <h1 className="font-display mt-2 text-3xl font-black tracking-wide">修仙系統模擬器</h1>
         <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
           廢柴開局、系統覺醒、抽卡打臉、一路飛升。<br />怎麼選都爽，差別只在爽法。<br />
-          <span className="text-[var(--jade)]">B版收斂預生成：下一集背景先備好，推進零等待。</span>
+          <span className="text-[var(--jade)]">收斂預生成：下一集背景先備好，推進零等待。</span>
         </p>
         {props.inherited && (
           <p className="mx-auto mt-3 w-fit rounded-full border border-[rgba(232,182,76,0.6)] bg-[rgba(232,182,76,0.1)] px-3 py-1 text-xs text-[#ffd75e]">
@@ -1726,15 +1726,15 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
     <section className="sys-frame rounded-2xl p-4" aria-label="角色狀態">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-display truncate text-xl font-black">
+          <p className="font-display break-words text-xl font-black leading-snug">
             {state.name}
-            <span className="ml-2 align-middle text-xs font-normal text-[var(--dim)]">{state.origin}</span>
+            <span className="mt-0.5 block text-xs font-normal text-[var(--dim)]">{state.origin}</span>
           </p>
           <p className="mt-0.5 text-xs text-[var(--accent)]">
             【{state.systemType}】{state.inheritedTalent ? `・${state.inheritedTalent}` : ""}
           </p>
-          <p className="mt-1">
-            <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+          <p className="mt-1.5 flex flex-wrap gap-1.5">
+            <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${
               state.route === "魔修" ? "bg-[rgba(224,74,58,0.18)] text-[#ff9a8a]"
               : state.route === "正派" ? "bg-[rgba(63,216,199,0.14)] text-[var(--jade)]"
               : "bg-black/40 text-[var(--dim)]"}`}>
@@ -1744,12 +1744,12 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
                 : `🏯 正派${state.sect ? `・${state.sect}` : ""}`}
             </span>
             {state.pendingFortune && (
-              <span className="ml-1.5 rounded-full bg-[rgba(255,200,60,0.18)] px-2 py-0.5 text-[11px] font-bold text-[#ffd75e]">
+              <span className="whitespace-nowrap rounded-full bg-[rgba(255,200,60,0.18)] px-2 py-0.5 text-[11px] font-bold text-[#ffd75e]">
                 ✨ 機緣降臨：選宗門！
               </span>
             )}
             {state.pendingTribulation && (
-              <span className="ml-1.5 rounded-full bg-[rgba(224,74,58,0.2)] px-2 py-0.5 text-[11px] font-bold text-[#ff9a8a]">
+              <span className="whitespace-nowrap rounded-full bg-[rgba(224,74,58,0.2)] px-2 py-0.5 text-[11px] font-bold text-[#ff9a8a]">
                 ⚡ {state.pendingTribulation.kind}待渡：突破至{state.pendingTribulation.targetRealm}
               </span>
             )}
@@ -2045,8 +2045,8 @@ function StoryTab(props: { state: GameState; choosing: boolean; lastElapsed: num
           ? <div className="mt-4 rounded-xl bg-[#241a0e] px-3 pb-3"><DeltaChips state={state} /></div>
           : <DeltaChips state={state} />}
         <div className="mt-3 rounded-xl border border-[rgba(63,216,199,0.35)] bg-[rgba(63,216,199,0.06)] px-3 py-2 text-[11px] leading-relaxed text-[var(--dim)]"
-          aria-label="B版預生成量測">
-          <span className="font-black text-[var(--jade)]">B版・收斂預生成</span>
+          aria-label="預生成量測">
+          <span className="font-black text-[var(--jade)]">收斂預生成</span>
           {(() => {
             const waitMs = props.lastElapsed ?? (state.lastWaitMs > 0 ? state.lastWaitMs : null);
             const total = state.pregenHits + state.pregenMisses;
