@@ -49,6 +49,35 @@ const RARITY_STYLE: Record<string, { text: string; border: string; bg: string }>
 };
 const STYLE_STYLE: Record<string, string> = { "莽": "#e04a3a", "穩": "#3fd8c7", "騷": "#e8b64c" };
 
+// 獎池品級門檻（與 server POOL_WEIGHTS_BY_MAJOR 同步）：上限隨大境界解鎖，修為與章節俱進
+const POOL_RARITIES = ["凡品", "靈品", "寶品", "仙品", "神品"] as const;
+const POOL_WEIGHTS_BY_MAJOR: Record<string, number>[] = [
+  { "凡品": 40, "靈品": 35, "寶品": 17, "仙品": 0, "神品": 0 },
+  { "凡品": 40, "靈品": 35, "寶品": 17, "仙品": 2, "神品": 0 },
+  { "凡品": 40, "靈品": 35, "寶品": 17, "仙品": 6, "神品": 0 },
+  { "凡品": 40, "靈品": 35, "寶品": 17, "仙品": 6, "神品": 2 },
+  { "凡品": 40, "靈品": 35, "寶品": 17, "仙品": 6, "神品": 4 },
+  { "凡品": 40, "靈品": 35, "寶品": 17, "仙品": 7, "神品": 5 },
+  { "凡品": 40, "靈品": 35, "寶品": 17, "仙品": 7, "神品": 6 },
+  { "凡品": 40, "靈品": 35, "寶品": 17, "仙品": 8, "神品": 7 },
+  { "凡品": 40, "靈品": 35, "寶品": 17, "仙品": 8, "神品": 8 },
+];
+function poolInfo(realmIdx: number): { cap: string; capPct: string; nextHint: string } {
+  const major = majorOf(realmIdx);
+  const weights = POOL_WEIGHTS_BY_MAJOR[major] ?? POOL_WEIGHTS_BY_MAJOR[POOL_WEIGHTS_BY_MAJOR.length - 1] as Record<string, number>;
+  const total = POOL_RARITIES.reduce((s, r) => s + (weights[r] ?? 0), 0);
+  let cap: string = "凡品";
+  for (const r of POOL_RARITIES) if ((weights[r] ?? 0) > 0) cap = r;
+  const capPct = `${(((weights[cap] ?? 0) / total) * 100).toFixed(1)}%`;
+  const nextHint = major === 0 ? "築基解鎖仙品（低機率）"
+    : major === 1 ? "金丹仙品機率正常化・元嬰解鎖神品"
+    : major === 2 ? "元嬰解鎖神品"
+    : major === 3 ? "化神神品機率提升"
+    : major < REALMS.length - 1 ? `${REALMS[major + 1]}神品機率再提升`
+    : "獎池已全開，神品機率封頂";
+  return { cap, capPct, nextHint };
+}
+
 function realmName(idx: number): string {
   if (idx >= REALMS.length * LAYERS) return "飛升成仙";
   return `${REALMS[Math.floor(idx / LAYERS)] ?? "煉氣"}${LAYER_NAMES[idx % LAYERS] ?? "一"}層`;
@@ -67,9 +96,12 @@ const rootTierOf = (state: GameState) =>
   ROOT_TIERS[Math.min(state.spiritRoot.tier, ROOT_TIERS.length - 1)] ?? ROOT_TIERS[0];
 const isDurableType = (type: string) => type === "法寶" || type === "功法" || type === "靈寵";
 const isUniqueItem = (i: Item) => i.rarity === "仙品" || i.rarity === "神品" || i.type === "體質";
-// 成長屬性：等級每 +1 戰力 x1.6（與 server 同步）
-const effPower = (i: Item) => Math.round(i.power * Math.pow(1.6, i.level));
-const displayName = (i: Item) => `${i.name}${i.level > 0 ? ` +${i.level}` : ""}`;
+// 成長屬性：遞減成長、封頂 +10（與 server 同步）。倍率上限約 x2.71 < 品級階梯 x4，
+// 低一品級滿成長永遠追不上高一品級 +0（寶品滿級 217 < 仙品+0 320 < 神品+0 1280）
+const MAX_ITEM_LEVEL = 10;
+const effPower = (i: Item) =>
+  Math.round(i.power * (1 + 2.2 * (1 - Math.pow(0.86, Math.min(Math.max(i.level, 0), MAX_ITEM_LEVEL)))));
+const displayName = (i: Item) => `${i.name}${i.level > 0 ? ` +${i.level}${i.level >= MAX_ITEM_LEVEL ? "・滿級" : ""}` : ""}`;
 const REPAIR_COST: Record<string, number> = { "凡品": 10, "靈品": 20, "寶品": 60, "仙品": 160, "神品": 400 };
 const repairCostOf = (state: GameState, i: Item) =>
   Math.max(0, i.maxDurability - i.durability) * (REPAIR_COST[i.rarity] ?? 30) * (1 + majorOf(state.realmIdx));
@@ -1336,12 +1368,13 @@ function TribulationOverlay(props: {
 // ---------- 推演等待畫面 ----------
 const WAIT_TIPS = [
   "【系統】選什麼都爽：三個選項每集依劇情生成，殊途同歸回同一主線，差別在爽法與獎勵。",
-  "【系統】十連抽保底寶品，50 抽保底仙品——別單抽上頭。",
+  "【系統】獎池品級隨境界解鎖：煉氣封頂寶品、築基仙品低機率、金丹正常、元嬰起神品——修為與章節俱進，別指望煉氣抽東皇鐘。十連保底寶品，50 抽保底不超過當前上限，溢出轉成長精華。",
   "【系統】丹藥抽到自動服用入帳，不囤背包；符籙留著戰前準備用。",
   "【系統】築基不扛雷（築基丹/三關試煉，天道築基獎勵更高）；金丹起雷劫，元嬰起雷劫＋心魔雙考，怎麼渡都贏。",
   "【系統】任務完成自動結算領獎，不用手動領；打臉任務獎勵最肥。",
   "【系統】騷操作必掉機緣，腦洞也是戰力。",
   "【系統】法寶功法靈寵有耐久與等級：重複抽到不堆疊，直接升等補耐久；靈根抽到自動融合。",
+  "【系統】戰力看品級：基礎戰力每高一品 x4，成長遞減封頂 +10——寶品滿級 217，仙品 +0 就 320，神品 +0 高達 1280，低品級疊再多也壓不過高品級。",
   "【系統】時間會流逝：打臉數日、閉關秘境數月、渡劫數年，境界越高單集跨度越長，不會化神還十六歲。",
   "【系統】聲望高了，宗門團寵與拍賣撿漏都會找上門。",
   "【系統】戰力隨境界指數膨脹：煉氣百級，渡劫京級，後期戰天戰地戰空氣。",
@@ -2163,8 +2196,16 @@ function PrepScreen(props: {
 
       <div className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <p className="font-display font-black">🎴 ① 抽卡</p>
-        <p className="mt-0.5 text-xs text-[var(--dim)]">
-          新抽到的卡效果會在結算兌現，劇情只點名一件關鍵道具。十連保底寶品以上・已累積 {state.pity}/50 抽未出仙品（50 抽保底）
+        {(() => { const pool = poolInfo(state.realmIdx); return (
+        <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs" aria-label="獎池品級上限">
+          <span className="rounded-md border px-2 py-0.5 font-bold"
+            style={{ color: RARITY_STYLE[pool.cap]?.text, borderColor: RARITY_STYLE[pool.cap]?.border, background: RARITY_STYLE[pool.cap]?.bg }}>
+            獎池上限 {pool.cap}（{pool.capPct}）
+          </span>
+          <span className="text-[var(--dim)]">品級隨境界解鎖，修為與章節俱進・下一階段：{pool.nextHint}</span>
+        </p> ); })()}
+        <p className="mt-1 text-xs text-[var(--dim)]">
+          新抽到的卡效果會在結算兌現，劇情只點名一件關鍵道具。十連保底寶品以上・已累積 {state.pity}/50 抽（50 抽保底{poolInfo(state.realmIdx).cap === "神品" ? "仙品以上" : `${poolInfo(state.realmIdx).cap}，溢出轉成長精華`}）
           {discount ? "・抽獎系統八折中" : ""}{priceScale > 1 ? `・抽卡價隨境界 x${priceScale}` : ""}
         </p>
         <div className="mt-2.5 grid grid-cols-2 gap-2.5">
@@ -2330,6 +2371,7 @@ function DrawResultModal(props: { drawn: Item[]; copied: boolean; notices: strin
                     {item.autoKind === "decompose" ? `♻️ ${item.autoEffect}`
                       : item.autoKind === "fuse" ? `🌱 ${item.autoEffect}`
                       : item.autoKind === "convert" ? `🔁 ${item.autoEffect}`
+                      : item.autoKind === "overflow" ? `🌟 ${item.autoEffect}`
                       : item.autoUsed ? `💊 ${item.autoEffect}`
                       : `戰力 ${effPower(item)}${item.maxDurability > 0 ? `・耐久 ${item.maxDurability}` : ""}`}
                   </p>
@@ -2365,11 +2407,12 @@ function ItemCard({ item, index, big }: { item: Item; index: number; big?: boole
         {item.name}
       </p>
       <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--dim)]">{item.desc}</p>
-      {item.autoUsed ? (
+      {item.autoUsed || item.autoKind === "overflow" ? (
         <p className="mt-2 rounded-md bg-[rgba(63,216,199,0.14)] px-2 py-1 text-[11px] font-bold text-[var(--jade)]">
           {item.autoKind === "decompose" ? `♻️ 已自動分解：${item.autoEffect}`
             : item.autoKind === "fuse" ? `🌱 已自動融合：${item.autoEffect}`
             : item.autoKind === "convert" ? `🔁 ${item.autoEffect}`
+            : item.autoKind === "overflow" ? `🌟 ${item.autoEffect}`
             : `💊 已自動服用：${item.autoEffect}`}
         </p>
       ) : (

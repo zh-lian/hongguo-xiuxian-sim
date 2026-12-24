@@ -42,8 +42,26 @@ export const ITEM_TYPES = ["功法", "法寶", "丹藥", "靈寵", "體質", "�
 type Rarity = (typeof RARITIES)[number];
 type ItemType = (typeof ITEM_TYPES)[number];
 
-const RARITY_POWER: Record<Rarity, number> = { 凡品: 5, 靈品: 12, 寶品: 25, 仙品: 55, 神品: 120};
-const RARITY_WEIGHT: Record<Rarity, number> = { 凡品: 40, 靈品: 35, 寶品: 17, 仙品: 6, 神品: 2};
+// 戰力曲線：品級基礎戰力 x4 階梯拉開，成長倍率遞減且封頂（見 effPower），
+// 保證高一品級 +0 > 低一品級滿成長（神品+0 1280 > 仙品滿級約 868 > 寶品滿級約 217），
+// 前期寶品靈寵疊再多等級也壓不過金色神裝，數字不怪。
+const RARITY_POWER: Record<Rarity, number> = { 凡品: 5, 靈品: 20, 寶品: 80, 仙品: 320, 神品: 1280};
+const MAX_ITEM_LEVEL = 10;
+// 獎池品級門檻（修為與章節俱進）：品級上限隨大境界解鎖，前期抽不到越級神裝。
+// 煉氣封頂寶品；築基仙品低機率（權重 2，正常 6）；金丹仙品正常；
+// 元嬰起神品入池（權重 2）；化神後神品權重逐境提升（4→8），仙品亦微升。
+// 索引＝大境界（0 煉氣 … 8 渡劫），與 client POOL_WEIGHTS_BY_MAJOR 同步。
+const POOL_WEIGHTS_BY_MAJOR: Record<Rarity, number>[] = [
+{ 凡品: 40, 靈品: 35, 寶品: 17, 仙品: 0, 神品: 0 },
+{ 凡品: 40, 靈品: 35, 寶品: 17, 仙品: 2, 神品: 0 },
+{ 凡品: 40, 靈品: 35, 寶品: 17, 仙品: 6, 神品: 0 },
+{ 凡品: 40, 靈品: 35, 寶品: 17, 仙品: 6, 神品: 2 },
+{ 凡品: 40, 靈品: 35, 寶品: 17, 仙品: 6, 神品: 4 },
+{ 凡品: 40, 靈品: 35, 寶品: 17, 仙品: 7, 神品: 5 },
+{ 凡品: 40, 靈品: 35, 寶品: 17, 仙品: 7, 神品: 6 },
+{ 凡品: 40, 靈品: 35, 寶品: 17, 仙品: 8, 神品: 7 },
+{ 凡品: 40, 靈品: 35, 寶品: 17, 仙品: 8, 神品: 8 },
+];
 
 // ---------- 道具設計分類 ----------
 // 唯一道具：仙品/神品/體質全域唯一，已擁有再獲得轉化為成長（不堆疊 x2）
@@ -69,8 +87,12 @@ const isSpiritRoot = (name: string) => name.includes("靈根");
 const isDurable = (type: string) => DURABLE_TYPES.includes(type);
 const isUnique = (def: { type: string; rarity: string}) =>
 def.rarity === "仙品" || def.rarity === "神品" || def.type === "體質";
-// 成長屬性：等級每 +1，戰力加成 x1.6 指數成長
-const effPower = (i: { power: number; level: number}) => Math.round(i.power * Math.pow(1.6, i.level));
+// 成長屬性：遞減成長、等級封頂 +10。倍率 = 1 + 2.2×(1 − 0.86^level)，
+// +1 約 x1.31、+5 約 x2.15、滿級 +10 約 x2.71（漸近上限 x3.2 < 品級階梯 x4），
+// 低一品級滿成長永遠追不上高一品級 +0。與 client effPower 同步。
+const growthFactor = (level: number) =>
+1 + 2.2 * (1 - Math.pow(0.86, Math.min(Math.max(level, 0), MAX_ITEM_LEVEL)));
+const effPower = (i: { power: number; level: number}) => Math.round(i.power * growthFactor(i.level));
 const petExpNeed = (level: number) => 40 * (level + 1);
 
 interface CardDef { name: string; type: ItemType; rarity: Rarity; desc: string}
@@ -755,6 +777,17 @@ it.durability = it.maxDurability;
 }
 }
 if (leveled) notes.push(`🔁 ${leveled} 種重複寶物已轉為成長等級（不再堆疊），耐久補滿`);
+// 戰力曲線重算：舊存檔基礎戰力依新品級階梯（x4）重算、等級夾到封頂 +10，
+// 低品級疊等級不再壓過高品級（寶品滿級 217 < 仙品+0 320 < 神品+0 1280）
+let powerRecalculated = 0;
+for (const it of state.inventory) {
+const base = RARITY_POWER[it.rarity as Rarity] ?? it.power;
+const cappedLevel = Math.min(it.level, MAX_ITEM_LEVEL);
+if (it.power !== base || it.level !== cappedLevel) powerRecalculated += 1;
+it.power = base;
+it.level = cappedLevel;
+}
+if (powerRecalculated) notes.push(`⚔️ 戰力曲線已重算：品級階梯拉開、成長封頂 +${MAX_ITEM_LEVEL}，高一品級必勝低一品級滿成長`);
 // 凡品非消耗品（符籙除外）自動分解換靈石，背包只留靈品以上
 const fanItems = state.inventory.filter((i) => i.rarity === "凡品" && !isConsumable(i.type) && i.type !== "符籙");
 if (fanItems.length) {
@@ -848,19 +881,22 @@ autoUsed: true, autoEffect, autoKind,
 };
 }
 
-// 成長精華灌注：最強耐久道具等級+1、耐久補滿；無道具則換靈石
-function applyGrowthEssence(state: GameState, rarity: string): string {
-const target = [...state.inventory].filter((i) => isDurable(i.type))
-.sort((a, b) => effPower(b) - effPower(a))[0];
-if (!target) {
+// 成長精華換靈石（無可灌注道具/已滿級時的出口，依品級與境界計價）
+function essenceToStones(state: GameState, rarity: string): string {
 const stones = ({ 凡品: 60, 靈品: 120, 寶品: 300, 仙品: 900, 神品: 2400 } as Record<string, number>)[rarity] ?? 120;
 const gain = stones * (1 + majorOf(state.realmIdx));
 state.spiritStones += gain;
 return `靈石 +${gain}`;
 }
+// 成長精華灌注：最強未滿級耐久道具等級+1、耐久補滿；全滿級/無道具則換靈石
+function applyGrowthEssence(state: GameState, rarity: string): string {
+const target = [...state.inventory]
+.filter((i) => isDurable(i.type) && i.level < MAX_ITEM_LEVEL)
+.sort((a, b) => effPower(b) - effPower(a))[0];
+if (!target) return essenceToStones(state, rarity);
 target.level += 1;
 target.durability = target.maxDurability;
-return `灌注「${target.name}」等級 +1（現 +${target.level}，戰力 ${effPower(target)}），耐久補滿`;
+return `灌注「${target.name}」等級 +1（現 +${target.level}${target.level >= MAX_ITEM_LEVEL ? "・滿級" : ""}，戰力 ${effPower(target)}），耐久補滿`;
 }
 
 function addItem(state: GameState, def: ItemDef): Item {
@@ -1000,8 +1036,10 @@ if (pet) {
 const expGain = Math.ceil(cult / 2);
 pet.exp += expGain;
 let leveled = false;
-while (pet.exp >= petExpNeed(pet.level)) { pet.exp -= petExpNeed(pet.level); pet.level += 1; leveled = true; }
-petNote = leveled ? `，${pet.name}升至 +${pet.level}（戰力 ${effPower(pet)}）` : `，${pet.name}經驗 +${expGain}`;
+while (pet.level < MAX_ITEM_LEVEL && pet.exp >= petExpNeed(pet.level)) { pet.exp -= petExpNeed(pet.level); pet.level += 1; leveled = true; }
+if (pet.level >= MAX_ITEM_LEVEL) pet.exp = 0;
+petNote = leveled ? `，${pet.name}升至 +${pet.level}${pet.level >= MAX_ITEM_LEVEL ? "・滿級" : ""}（戰力 ${effPower(pet)}）`
+: pet.level >= MAX_ITEM_LEVEL ? `，${pet.name}已滿級` : `，${pet.name}經驗 +${expGain}`;
 }
 return (tribulationTriggered && state.pendingTribulation
 ? `修為 +${cult}，${tribulationTriggered}將至！${tribulationTriggered === "築基試煉" ? "過三關即築基" : "渡劫成功即突破"}至${state.pendingTribulation.targetRealm}`
@@ -1029,10 +1067,14 @@ return displayItem(def, "use", consumeEffect(state, def));
 }
 const existing = state.inventory.find((i) => i.name === def.name);
 if (existing && (isDurable(def.type) || def.type === "體質")) {
-existing.level += 1;
 if (existing.maxDurability > 0) existing.durability = existing.maxDurability;
+if (existing.level >= MAX_ITEM_LEVEL) {
 return displayItem(def, "convert",
-`已擁有，轉化為成長精華：等級 +1（現 +${existing.level}，戰力 ${effPower(existing)}）${existing.maxDurability > 0 ? "，耐久補滿" : ""}`);
+`已擁有且「${existing.name}」已滿級 +${MAX_ITEM_LEVEL}，轉化為成長精華：${essenceToStones(state, def.rarity)}${existing.maxDurability > 0 ? "，耐久補滿" : ""}`);
+}
+existing.level += 1;
+return displayItem(def, "convert",
+`已擁有，轉化為成長精華：等級 +1（現 +${existing.level}${existing.level >= MAX_ITEM_LEVEL ? "・滿級" : ""}，戰力 ${effPower(existing)}）${existing.maxDurability > 0 ? "，耐久補滿" : ""}`);
 }
 if (existing) { existing.count += 1; return { ...existing }; }
 return addItem(state, def);
@@ -1333,11 +1375,17 @@ const labelOf = (it: Item) => it.autoKind === "decompose"
 : it.autoKind === "fuse" ? `${it.name}（自動融合：${it.autoEffect}）`
 : it.autoKind === "convert" ? `${it.name}（${it.autoEffect}）`
 : it.autoUsed ? `${it.name}（自動服用：${it.autoEffect}）` : it.name;
-// 掉寶由伺服器擲骰：騷操作/氣運符必掉，其他爽法五成五掉，爽感不靠 AI 自覺
+// 掉寶由伺服器擲骰：騷操作/氣運符必掉，其他爽法五成五掉，爽感不靠 AI 自覺。
+// 品級同受獎池門檻夾限（煉氣最高寶品、築基仙品低機率、元嬰起神品、化神後神品加碼），修為與章節俱進。
 if (style === "騷" || prep?.guaranteeTreasure || Math.random() < 0.55) {
+const major = majorOf(state.realmIdx);
+const godChance = major >= 4 ? 0.02 : major >= 3 ? 0.01 : 0;
+const immortalChance = major >= 2 ? 0.05 : major >= 1 ? 0.02 : 0;
 const rarityRoll = Math.random();
-const wantRarity = prep?.guaranteeTreasure ? "寶品"
-: rarityRoll < 0.05 ? "仙品" : rarityRoll < 0.35 ? "寶品" : "靈品";
+const wantRarity = clampToPoolCap(state, prep?.guaranteeTreasure ? "寶品"
+: rarityRoll < godChance ? "神品"
+: rarityRoll < godChance + immortalChance ? "仙品"
+: rarityRoll < godChance + immortalChance + 0.3 ? "寶品" : "靈品");
 const pool = CARD_POOL.filter((c) => c.rarity === wantRarity);
 const def = pick(pool.length? pool: CARD_POOL);
 itemName = labelOf(gainItem(state, def));
@@ -1494,21 +1542,48 @@ return b;
 }
 
 // ---------- 抽卡 ----------
-function rollRarity(state: GameState, forceMin?: Rarity): Rarity {
-if (state.pity >= 49) return Math.random() < 0.15? "神品": "仙品";
-const total = RARITIES.reduce((s, r) => s + RARITY_WEIGHT[r], 0);
+// 當前大境界的獎池權重與品級上限（權重 > 0 的最高品級）
+function poolWeights(state: GameState): Record<Rarity, number> {
+return POOL_WEIGHTS_BY_MAJOR[majorOf(state.realmIdx)]
+?? POOL_WEIGHTS_BY_MAJOR[POOL_WEIGHTS_BY_MAJOR.length - 1] as Record<Rarity, number>;
+}
+function poolCap(state: GameState): Rarity {
+const weights = poolWeights(state);
+let cap: Rarity = "凡品";
+for (const r of RARITIES) if (weights[r] > 0) cap = r;
+return cap;
+}
+// 把品級夾到獎池上限內（劇情掉寶等非抽卡來源共用，修為與章節俱進）
+function clampToPoolCap(state: GameState, rarity: Rarity): Rarity {
+const cap = poolCap(state);
+return RARITIES.indexOf(rarity) > RARITIES.indexOf(cap) ? cap : rarity;
+}
+
+// 保底配合門檻：50 抽保底照擲仙品（85%）/神品（15%），但品級不超過當前上限；
+// 超出上限的溢出部分轉成長精華（overflowFrom 記原擲品級，drawOne 結算）。
+function rollRarity(state: GameState, forceMin?: Rarity): { rarity: Rarity; overflowFrom: Rarity | null } {
+const cap = poolCap(state);
+if (state.pity >= 49) {
+const rolled: Rarity = Math.random() < 0.15 ? "神品" : "仙品";
+const rarity = clampToPoolCap(state, rolled);
+return { rarity, overflowFrom: rarity === rolled ? null : rolled };
+}
+const weights = poolWeights(state);
+const total = RARITIES.reduce((s, r) => s + weights[r], 0);
 let roll = Math.random() * total;
 let result: Rarity = "凡品";
 for (const r of RARITIES) {
-roll -= RARITY_WEIGHT[r];
+roll -= weights[r];
 if (roll <= 0) { result = r; break;}
 }
-if (forceMin && RARITIES.indexOf(result) < RARITIES.indexOf(forceMin)) result = forceMin;
-return result;
+if (forceMin && RARITIES.indexOf(result) < RARITIES.indexOf(forceMin)) {
+result = RARITIES.indexOf(forceMin) > RARITIES.indexOf(cap) ? cap : forceMin;
+}
+return { rarity: result, overflowFrom: null };
 }
 
 function drawOne(state: GameState, forceMin?: Rarity): Item {
-const rarity = rollRarity(state, forceMin);
+const { rarity, overflowFrom } = rollRarity(state, forceMin);
 const pool = CARD_POOL.filter((c) => c.rarity === rarity);
 const picked = pick(pool.length? pool: CARD_POOL);
 const ownedUnique = isUnique(picked) && state.inventory.some((i) => i.name === picked.name);
@@ -1517,9 +1592,16 @@ const def: ItemDef = ownedUnique || rootMaxed
 ? { name: "成長精華", type: "消耗品", rarity: picked.rarity,
 desc: `「${picked.name}」已擁有唯一道具，轉化而來的成長材料。`, convertedFrom: picked.name }
 : picked;
-state.pity = rarity === "仙品" || rarity === "神品"? 0: state.pity + 1;
+// 保底觸發（溢出或擲中仙/神）歸零；上限為寶品時自然抽中寶品不歸零，保底照常累積
+state.pity = overflowFrom || rarity === "仙品" || rarity === "神品" ? 0 : state.pity + 1;
 state.totalDraws += 1;
-return gainItem(state, def);
+const item = gainItem(state, def);
+if (!overflowFrom) return item;
+// 保底溢出轉成長精華：精華依原擲品級結算，灌注最強耐久道具（無道具換靈石）
+const essence = applyGrowthEssence(state, overflowFrom);
+const note = `保底${overflowFrom}超出當前獎池上限${rarity}，溢出轉成長精華：${essence}`;
+return { ...item, autoKind: item.autoKind || "overflow",
+autoEffect: [item.autoEffect, note].filter(Boolean).join("；") };
 }
 
 // ---------- 開局（序章先行、第一章背景生成） ----------
@@ -2052,11 +2134,14 @@ state.powerBonusPct += artPct;
 if (target) {
 const before = target.durability;
 target.durability = Math.max(1, target.durability - 2);
-const levelGain = toMajor >= 6 ? 2 : 1; // 高境界雷劫更兇，雷紋強化也更強
+const levelGain = Math.min(toMajor >= 6 ? 2 : 1, MAX_ITEM_LEVEL - target.level); // 高境界雷劫更兇，雷紋強化也更強（封頂 +10）
 target.level += levelGain;
 if (!target.desc.includes("雷紋")) target.desc = `${target.desc}（經雷劫淬煉，浮現雷紋）`;
 rewards.push(`🔮「${target.name}」擋劫耗耐久 ${before - target.durability}（剩 ${target.durability}/${target.maxDurability}，不損毀）`,
-`⬆️「${target.name}」雷紋強化等級 +${levelGain}（現 +${target.level}，戰力 ${effPower(target)}）`, `⚔️ 永久戰力 +${artPct}%`);
+levelGain > 0
+? `⬆️「${target.name}」雷紋強化等級 +${levelGain}（現 +${target.level}${target.level >= MAX_ITEM_LEVEL ? "・滿級" : ""}，戰力 ${effPower(target)}）`
+: `⬆️「${target.name}」已滿級 +${MAX_ITEM_LEVEL}，雷紋淬煉戰力 ${effPower(target)}`,
+`⚔️ 永久戰力 +${artPct}%`);
 narrative = `${state.name}祭出「${target.name}」迎上${pending.kind}——${pending.dangerLabel}，法寶被 ${pending.bolts} 道${pending.boltName}劈得雷紋浮現、靈光大盛，不但擋下天劫還反過來被淬煉強化，圍觀者驚呼連連。`;
 } else {
 state.spiritStones += 800 * (1 + toMajor);
@@ -2145,7 +2230,7 @@ notices,
 }),
 
 drawCards: defineAction({
-description: "抽卡：單抽或十連，用靈石或抽卡券支付，靈石價隨大境界上漲，十連保底寶品、50 抽保底仙品以上。",
+description: "抽卡：單抽或十連，用靈石或抽卡券支付，靈石價隨大境界上漲；獎池品級上限隨大境界解鎖（煉氣封頂寶品、築基仙品低機率、金丹仙品正常、元嬰起神品、化神後神品機率提升），十連保底寶品、50 抽保底不超過當前上限、溢出轉成長精華。",
 request: z.object({
 count: z.union([z.literal(1), z.literal(10)]),
 payWith: z.enum(["stones", "tickets"]),
@@ -2195,6 +2280,9 @@ notices.push(`🌱 ${d.name}自動融合：${d.autoEffect}（常駐生效，不�
 }
 for (const d of drawn.filter((x) => x.autoKind === "convert")) {
 notices.push(`🔁 ${d.name}：${d.autoEffect}`);
+}
+for (const d of drawn.filter((x) => x.autoEffect.includes("保底") && x.autoEffect.includes("溢出轉成長精華"))) {
+notices.push(`🌟 ${d.name}（${d.rarity}）：${d.autoEffect.split("；").find((s) => s.includes("溢出轉成長精華")) ?? d.autoEffect}`);
 }
 bumpTasks(state, "draws", args.count);
 notices.push(...settleTasks(state));
