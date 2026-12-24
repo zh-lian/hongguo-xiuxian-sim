@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
+import { AnimatedNumber, SfxToggle, sfx, vibrate } from "./fx";
 
 type GameData = ApiResponse<typeof api, "getGame">;
 type DrawSummary = ApiResponse<typeof api, "drawCards">["summary"];
@@ -13,12 +14,15 @@ const ORIGINS = [
   "聚寶盆小販", "重生歸來的廢柴少主", "被逐出師門的煉丹學徒", "山村獵戶之子", "魔修遺孤",
 ] as const;
 const SYSTEMS = ["抽獎系統", "任務系統", "簽到系統", "複製系統", "打臉系統", "躺平系統"] as const;
-const REALMS = ["煉氣", "築基", "金丹", "元嬰", "化神", "煉虛", "合體", "大乘", "渡劫"];
+const REALMS = ["煉氣", "築基", "金丹", "元嬰", "化神", "煉虛", "合體", "大乘", "渡劫",
+  "真仙", "金仙", "太乙", "大羅", "準聖", "聖人", "天道"]; // 渡劫後仙界篇，天道後重天無限疊
 const LAYERS = 9;
-const CULT_THRESHOLD = 240; // 每小層修為門檻（與 server 同步，小突破一集 1-3 層看機緣）
+const CULT_THRESHOLD = 240; // 每小層修為門檻（與 server 同步：煉氣一集 1-3 層、築基後每集 1 層、機緣才跳階）
 const LAYER_NAMES = ["一", "二", "三", "四", "五", "六", "七", "八", "九"];
-const STAGE_MAP = ["山村外門", "宗門", "郡城", "州府", "上界", "仙界", "諸天萬界", "天道戰場", "虛空之巔"];
-const ENEMY_TIER = ["同門天驕", "宗門長老", "郡城世家", "州府霸主", "上界聖子", "仙界仙君", "諸天至尊", "天道化身", "法則與虛空本身"];
+const STAGE_MAP = ["山村外門", "宗門", "郡城", "州府", "上界", "仙界", "諸天萬界", "天道戰場", "虛空之巔",
+  "仙界飛昇台", "仙域", "太乙仙域", "大羅天", "混沌海", "聖人道場", "天道源頭"];
+const ENEMY_TIER = ["同門天驕", "宗門長老", "郡城世家", "州府霸主", "上界聖子", "仙界仙君", "諸天至尊", "天道化身", "法則與虛空本身",
+  "仙界天驕", "金仙世家", "太乙仙君", "大羅金仙", "準聖大能", "聖人門徒", "天道意志"];
 
 const ORIGIN_DESC: Record<string, string> = {
   "雜靈根外門弟子": "五行雜靈根，宗門墊底，掃地三年無人問津。（氣運 +5）",
@@ -74,16 +78,19 @@ function poolInfo(realmIdx: number): { cap: string; capPct: string; nextHint: st
     : major === 1 ? "金丹仙品機率正常化・元嬰解鎖神品"
     : major === 2 ? "元嬰解鎖神品"
     : major === 3 ? "化神神品機率提升"
-    : major < REALMS.length - 1 ? `${REALMS[major + 1]}神品機率再提升`
+    : major < 8 ? `${REALMS[major + 1]}神品機率再提升`
     : "獎池已全開，神品機率封頂";
   return { cap, capPct, nextHint };
 }
 
-function realmName(idx: number): string {
-  if (idx >= REALMS.length * LAYERS) return "飛升成仙";
-  return `${REALMS[Math.floor(idx / LAYERS)] ?? "煉氣"}${LAYER_NAMES[idx % LAYERS] ?? "一"}層`;
+function realmMajorName(major: number): string {
+  if (major < REALMS.length) return REALMS[major] ?? "煉氣";
+  return `天道${major - REALMS.length + 2}重天`;
 }
-const majorOf = (idx: number) => Math.min(REALMS.length - 1, Math.floor(idx / LAYERS));
+function realmName(idx: number): string {
+  return `${realmMajorName(Math.floor(idx / LAYERS))}${LAYER_NAMES[idx % LAYERS] ?? "一"}層`;
+}
+const majorOf = (idx: number) => Math.floor(idx / LAYERS);
 
 const ROOT_TIERS = [
   { name: "雜靈根", mult: 1, need: 3 },
@@ -96,6 +103,8 @@ const ROOT_TIERS = [
 const rootTierOf = (state: GameState) =>
   ROOT_TIERS[Math.min(state.spiritRoot.tier, ROOT_TIERS.length - 1)] ?? ROOT_TIERS[0];
 const isDurableType = (type: string) => type === "法寶" || type === "功法" || type === "靈寵";
+// 損壞待修：耐久歸零不消失（+10 滿級也一樣），修復前不能祭出、戰力暫不生效
+const isBroken = (i: Item) => isDurableType(i.type) && i.maxDurability > 0 && i.durability <= 0;
 const isUniqueItem = (i: Item) => i.rarity === "仙品" || i.rarity === "神品" || i.type === "體質";
 // 成長屬性：遞減成長、封頂 +10（與 server 同步）。倍率上限約 x2.71 < 品級階梯 x4，
 // 低一品級滿成長永遠追不上高一品級 +0（寶品滿級 217 < 仙品+0 320 < 神品+0 1280）
@@ -103,13 +112,14 @@ const MAX_ITEM_LEVEL = 10;
 const effPower = (i: Item) =>
   Math.round(i.power * (1 + 2.2 * (1 - Math.pow(0.86, Math.min(Math.max(i.level, 0), MAX_ITEM_LEVEL)))));
 const displayName = (i: Item) => `${i.name}${i.level > 0 ? ` +${i.level}${i.level >= MAX_ITEM_LEVEL ? "・滿級" : ""}` : ""}`;
-const REPAIR_COST: Record<string, number> = { "凡品": 10, "靈品": 20, "寶品": 60, "仙品": 160, "神品": 400 };
+const REPAIR_COST: Record<string, number> = { "凡品": 5, "靈品": 10, "寶品": 30, "仙品": 80, "神品": 200 };
 const repairCostOf = (state: GameState, i: Item) =>
   Math.max(0, i.maxDurability - i.durability) * (REPAIR_COST[i.rarity] ?? 30) * (1 + majorOf(state.realmIdx));
 
 function DurabilityBar({ item }: { item: Item }) {
   if (item.maxDurability <= 0) return null;
   const pct = Math.max(0, Math.min(100, (item.durability / item.maxDurability) * 100));
+  const broken = isBroken(item);
   const low = item.durability <= 1;
   return (
     <span className="mt-1.5 flex items-center gap-1.5" aria-label={`耐久 ${item.durability}/${item.maxDurability}`}>
@@ -119,22 +129,49 @@ function DurabilityBar({ item }: { item: Item }) {
           style={{ width: `${pct}%` }} />
       </span>
       <span className={`text-[10px] font-bold ${low ? "text-[#ff9a8a]" : "text-[var(--dim)]"}`}>
-        {item.durability}/{item.maxDurability}{low ? "・快損毀！" : ""}
+        {item.durability}/{item.maxDurability}{broken ? "・損壞待修（不會消失）" : low ? "・快損壞，背包可修" : ""}
       </span>
     </span>
   );
 }
 
 // 戰力指數膨脹，公式與 server 同步：煉氣百級 → 渡劫京級
+// 專屬被動寶物目錄（與 server 同步）：抽卡池抽不到、不佔背包、獲得即永久生效
+const EXCLUSIVE_CATALOG = [
+  { name: "萬寶樓玲瓏塔", kind: "rep", value: 15, rarity: "寶品", source: "拍賣會限定", passiveLabel: "聲望收益 +15%", powerPct: 0, icon: "🗼" },
+  { name: "天機競拍令", kind: "pity", value: 5, rarity: "寶品", source: "拍賣會限定", passiveLabel: "抽卡保底縮短 5 抽", powerPct: 0, icon: "🪙" },
+  { name: "落錘定音鼓", kind: "power", value: 10, rarity: "仙品", source: "拍賣會限定", passiveLabel: "戰力 +10%", powerPct: 10, icon: "🥁" },
+  { name: "聚寶金蟾", kind: "stones", value: 15, rarity: "仙品", source: "拍賣會限定", passiveLabel: "靈石收益 +15%", powerPct: 0, icon: "🐸" },
+  { name: "乾坤拍賣槌", kind: "power", value: 15, rarity: "神品", source: "拍賣會限定", passiveLabel: "戰力 +15%", powerPct: 15, icon: "🔨" },
+  { name: "帝王綠靈髓", kind: "cult", value: 10, rarity: "寶品", source: "賭石限定", passiveLabel: "修為收益 +10%", powerPct: 0, icon: "💚" },
+  { name: "血玉髓心", kind: "power", value: 5, rarity: "寶品", source: "賭石限定", passiveLabel: "戰力 +5%", powerPct: 5, icon: "❤️" },
+  { name: "紫羅蘭玉魄", kind: "cult", value: 15, rarity: "仙品", source: "賭石限定", passiveLabel: "修為收益 +15%", powerPct: 0, icon: "💜" },
+  { name: "龍石種翡翠心", kind: "stones", value: 10, rarity: "仙品", source: "賭石限定", passiveLabel: "靈石收益 +10%", powerPct: 0, icon: "🐉" },
+] as const;
+const passivePowerPct = (state: GameState) => state.protoCollection.reduce((sum, e) =>
+  sum + (EXCLUSIVE_CATALOG.find((c) => c.name === e.name)?.powerPct ?? 0) * e.strength, 0);
+// 被動總覽（與 server passiveTotals 同步）：機緣頁/狀態面板顯示貢獻，不再玩完無感
+function passiveTotalsClient(state: GameState) {
+  const totals = { power: 0, cult: 0, stones: 0, rep: 0, pity: 0 };
+  for (const e of state.protoCollection) {
+    const def = EXCLUSIVE_CATALOG.find((c) => c.name === e.name);
+    if (def) totals[def.kind] += def.value * e.strength;
+  }
+  return totals;
+}
+const fmtPct = (v: number) => `${Number.isInteger(v) ? v : v.toFixed(1)}%`;
+type Debut = NonNullable<ApiResponse<typeof api, "settleAuction">["debut"]>;
+
 function powerOf(state: GameState): number {
   const major = majorOf(state.realmIdx);
   const layer = state.realmIdx % LAYERS;
   const equip = state.inventory.reduce((s, i) =>
-    s + (isDurableType(i.type) || i.type === "體質" ? effPower(i) : 0), 0);
-  return Math.floor((100 * Math.pow(50, major) * (1 + layer * 0.4 + state.cultivation / (CULT_THRESHOLD * 2.5)) + equip * Math.pow(50, major)) * (1 + state.powerBonusPct / 100));
+    s + ((isDurableType(i.type) && !isBroken(i)) || i.type === "體質" ? effPower(i) : 0), 0);
+  const pow50 = Math.pow(50, Math.min(major, 60));
+  return Math.floor((100 * pow50 * (1 + layer * 0.4 + state.cultivation / (CULT_THRESHOLD * 2.5)) + equip * pow50) * (1 + state.powerBonusPct / 100) * (1 + passivePowerPct(state) / 100));
 }
 function formatPower(v: number): string {
-  const units: [number, string][] = [[1e20, "垓"], [1e16, "京"], [1e12, "兆"], [1e8, "億"], [1e4, "萬"]];
+  const units: [number, string][] = [[1e52, "極"], [1e48, "載"], [1e44, "正"], [1e40, "澗"], [1e36, "溝"], [1e32, "穰"], [1e28, "秭"], [1e24, "𥝱"], [1e20, "垓"], [1e16, "京"], [1e12, "兆"], [1e8, "億"], [1e4, "萬"]];
   for (const [base, unit] of units) {
     if (v >= base) return `${(v / base).toFixed(2).replace(/\.?0+$/, "")}${unit}`;
   }
@@ -170,14 +207,6 @@ function styleOpener(state: GameState): string | null {
   const thrill = state.lastChoiceThrill ? `，打的就是「${state.lastChoiceThrill}」` : "";
   return `你選了「${state.lastChoiceLabel}」${thrill}，說到做到。${line}`;
 }
-// 開局等待時依出身預告宿敵（與 server rivalArchetypeFor 對應，名字第一集揭曉）
-function rivalTeaser(origin: string): string {
-  if (origin === "重生歸來的廢柴少主" || origin === "村莊少年")
-    return "冒牌貨假少爺——取代你在家中長大、享盡資源的那個人，第一集就會來羞辱你，之後隔三差五帶外援回來刷臉。";
-  if (["宗門團寵小師弟", "雜靈根外門弟子", "被逐出師門的煉丹學徒", "魔修遺孤"].includes(origin))
-    return "宗門小師妹——團寵跋扈、仗著師兄師尊撐腰，第一集就會來羞辱你，之後隔三差五帶外援回來刷臉。";
-  return "退婚女配——嫌你廢柴、當眾甩退婚書的那個人，第一集就會來羞辱你，之後隔三差五帶外援回來刷臉。";
-}
 const pickRandom = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)] ?? (arr[0] as T);
 
 const SURNAMES = ["林", "葉", "蕭", "楚", "沈", "陸", "顧", "蘇", "江", "秦"];
@@ -185,6 +214,8 @@ const GIVEN = ["凡", "澈", "塵", "玄", "逸", "寒", "九", "長生", "無�
 const randomName = () => `${pickRandom(SURNAMES)}${pickRandom(GIVEN)}`;
 
 type Tab = "story" | "bag" | "tasks" | "log";
+type StoryEventKind = "auction" | "stone";
+interface PrefetchSnap { startedAt: number; readyAt: number | null; promise: Promise<unknown>; episodeReadyAt?: number | null }
 
 export function App() {
   const queryClient = useQueryClient();
@@ -214,10 +245,17 @@ export function App() {
   const [breakthroughAnim, setBreakthroughAnim] = useState<{ realmIdx: number; layers: number } | null>(null);
   const prevRealmRef = useRef<number | null>(null);
   // 收斂式單預生成：劇情一顯示就在背景推演下一集單一主線，推進時直接命中
-  const prefetchRef = useRef<{ turn: number; promise: Promise<unknown> } | null>(null);
+  const prefetchRef = useRef<{ turn: number; promise: Promise<unknown>; startedAt: number; readyAt: number | null } | null>(null);
   const [waitingPrefetch, setWaitingPrefetch] = useState(false);
   const [prefetchStatus, setPrefetchStatus] = useState<"idle" | "generating" | "ready">("idle");
   const advanceT0Ref = useRef<number | null>(null);
+  // 劇情觸發機緣：推進當下開啟的拍賣/賭石彈窗（snapshot 固定競拍當下餘額/排程）
+  const [storyEvent, setStoryEvent] = useState<{ kind: StoryEventKind; snapshot: GameState; snap: PrefetchSnap } | null>(null);
+  const advancePromiseRef = useRef<Promise<unknown> | null>(null);
+  const deferredEventRef = useRef<Record<StoryEventKind, number>>({ auction: 0, stone: 0 });
+  const eventSettleFailedRef = useRef(false);
+  const tribSnapRef = useRef<{ startedAt: number; snap: PrefetchSnap | null } | null>(null);
+  const prevTribRef = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
 
   const showToast = (msg: string) => {
@@ -234,7 +272,7 @@ export function App() {
     queryClient.setQueryData<GameData>(["game"], (old) => ({ state, log: old?.log ?? [], shop: old?.shop ?? [] }));
     void queryClient.invalidateQueries({ queryKey: ["game"] });
   };
-  const onErr = (e: unknown) => showToast(e instanceof Error ? e.message : "系統出錯，請再試一次");
+  const onErr = (e: unknown) => { sfx.error(); showToast(e instanceof Error ? e.message : "系統出錯，請再試一次"); };
 
   // 背景生成第一章：用戶讀序章時就跑，好了只更新狀態不搶畫面；
   // state 更新後預生成 effect 會接著備第二集（與閱讀平行，不串行阻塞）
@@ -266,8 +304,9 @@ export function App() {
     onError: onErr,
   });
   const choose = useMutation({
-    mutationFn: (args: { index: number; prepItemIds: string[]; prepDrawnNames: string[]; waitedMs: number }) => api.chooseOption(args),
+    mutationFn: (args: { index: number; prepItemIds: string[]; prepDrawnNames: string[]; waitedMs: number; expectedTurn: number }) => api.chooseOption(args),
     onSuccess: (r) => {
+      sfx.episode();
       setState(r.state); setPendingChoice(null);
       setLastElapsed(advanceT0Ref.current ? Date.now() - advanceT0Ref.current : r.elapsedMs);
       advanceT0Ref.current = null;
@@ -278,12 +317,16 @@ export function App() {
     onError: (e) => { setPendingChoice(null); onErr(e); },
   });
   const resolveTrib = useMutation({
-    mutationFn: (method: "hard" | "artifact" | "pill") => api.resolveTribulation({ method }),
+    mutationFn: (args: { method: "hard" | "artifact" | "pill"; timingScore: number; perfectCount: number }) =>
+      api.resolveTribulation(args),
     onSuccess: (r) => {
       // 渡劫成功有專屬演出，抑制小層突破動畫重複觸發
       prevRealmRef.current = r.state.realmIdx;
       setState(r.state);
       setTribResult(r.result);
+      if (tribSnapRef.current) {
+        tribSnapRef.current = null;
+      }
       if (r.notices.length) showToast(r.notices.join("；"));
     },
     onError: onErr,
@@ -299,6 +342,8 @@ export function App() {
   const draw = useMutation({
     mutationFn: (args: { count: 1 | 10 | "all"; payWith: "stones" | "tickets" }) => api.drawCards(args),
     onSuccess: (r) => {
+      if (r.drawn.some((c) => c.rarity === "神品" || c.rarity === "仙品")) { sfx.reveal(); vibrate([40, 40, 80]); }
+      else sfx.coin();
       setState(r.state); setDrawn(r.drawn); setDrawCopied(r.copied);
       setDrawNotices(r.notices); setDrawSummary(r.summary); setDrawModalOpen(true);
     },
@@ -329,6 +374,21 @@ export function App() {
     onSuccess: (r) => { setState(r.state); showToast(r.message); },
     onError: onErr,
   });
+  const settleAuction = useMutation({
+    mutationFn: (args: { result: "win" | "rob" | "fold"; finalPrice: number }) => api.settleAuction(args),
+    onSuccess: (r) => setState(r.state),
+    onError: onErr,
+  });
+  const settleStone = useMutation({
+    mutationFn: (args: {
+      tier: number; clueScore: number;
+      windowSignal: "green" | "fog" | "white" | "crack";
+      depth: "stop1" | "stop2" | "full";
+      secondSignal: "full-green" | "extend" | "broken" | null;
+    }) => api.settleStone(args),
+    onSuccess: (r) => setState(r.state),
+    onError: onErr,
+  });
   const abandon = useMutation({
     mutationFn: () => api.abandonGame({}),
     onSuccess: () => {
@@ -341,26 +401,92 @@ export function App() {
     onError: onErr,
   });
 
+  const ascension = useMutation({
+    mutationFn: (choice: "continue" | "rebirth") => api.ascensionChoice({ choice }),
+    onSuccess: (r, choice) => {
+      showToast(r.message);
+      if (choice === "rebirth") {
+        prefetchRef.current = null; setPrefetchStatus("idle");
+        setState(r.state); setTab("story"); setDrawn(null); setLastElapsed(null);
+        setTribResult(null); setBreakthroughAnim(null);
+        setShowPrologue(true); setOpeningReadyMs(null);
+        openingKeyRef.current = "";
+        scrollTop();
+        fireOpening(`${r.state.name}-rebirth-${Date.now()}`);
+      } else {
+        setState(r.state);
+      }
+    },
+    onError: onErr,
+  });
+
   const busy = choose.isPending || waitingPrefetch;
+
+  // 全域音效委派（分級不吵）：一般按鈕極輕 tap；切頁/選項/推進/抽卡/購買各有專屬音；
+  // 演出彈窗（拍賣/賭石/渡劫/登場）自帶聲光，標 data-sfx-zone="custom" 跳過委派避免疊音。
+  useEffect(() => {
+    const onClick = (ev: MouseEvent) => {
+      const el = (ev.target as HTMLElement | null)?.closest?.("button, summary, [role='button']") as HTMLElement | null;
+      if (!el || el.hasAttribute("disabled") || el.closest("[data-sfx-zone='custom']")) return;
+      const tier = el.dataset.sfx;
+      if (tier === "none") return;
+      const label = `${el.getAttribute("aria-label") ?? ""} ${el.textContent ?? ""}`;
+      if (tier === "advance" || /推進|下一集|出發|繼續修仙|進入劇情/.test(label)) sfx.advance();
+      else if (tier === "draw" || /抽完|十抽|單抽|抽卡|抽獎/.test(label)) sfx.draw();
+      else if (/選項\d/.test(label)) sfx.select();
+      else if (/^(劇情|背包|機緣|任務|紀錄)$/.test((el.getAttribute("aria-label") ?? "").trim())) sfx.tab();
+      else if (/購買|買下|領取|領獎/.test(label)) sfx.coin();
+      else if (/放棄|確認放棄/.test(label)) sfx.warn();
+      else if (/使用|服用|修復|分解|一鍵/.test(label)) sfx.success();
+      else sfx.tap();
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
+
+  const prefetchSnap = (): PrefetchSnap | null => {
+    const pf = prefetchRef.current;
+    return pf ? { startedAt: pf.startedAt, readyAt: pf.readyAt, promise: pf.promise } : null;
+  };
 
   const gameState = game.data?.state ?? null;
   const gameTurn = gameState?.turn ?? null;
-  const gamePlaying = gameState?.status === "playing" && !gameState.pendingTribulation
-    && gameState.options.length === 3;
+  // 渡劫待渡期間也預生成下一集（伺服器以渡劫成功為前提寫）：渡劫互動遮住生成等待
+  const gamePlaying = gameState?.status === "playing" && gameState.options.length === 3;
   useEffect(() => {
     if (gameTurn === null || !gamePlaying) return;
     if (prefetchRef.current?.turn === gameTurn) return;
     setPrefetchStatus("generating");
-    const promise = api.prefetchNext({})
+    const entry: { turn: number; promise: Promise<unknown>; startedAt: number; readyAt: number | null } = {
+      turn: gameTurn, startedAt: performance.now(), readyAt: null,
+      promise: Promise.resolve(null),
+    };
+    entry.promise = api.prefetchNext({})
       .then((r) => {
+        entry.readyAt = performance.now();
         if (prefetchRef.current?.turn === gameTurn) setPrefetchStatus(r.ready ? "ready" : "idle");
         // 下一集備好後再往前備一集緩衝（不擋推進，推進只等下一集）
         if (r.ready) void api.prefetchNext({}).catch(() => null);
         return r;
       })
       .catch(() => { if (prefetchRef.current?.turn === gameTurn) setPrefetchStatus("idle"); return null; });
-    prefetchRef.current = { turn: gameTurn, promise };
+    prefetchRef.current = entry;
   }, [gameTurn, gamePlaying]);
+
+  // 渡劫遮等待量測起點：雷劫出現當下，背景同時預生成下一集（渡劫互動遮生成）
+  const pendingTribNow = Boolean(game.data?.state?.pendingTribulation);
+  useEffect(() => {
+    if (pendingTribNow && !tribSnapRef.current) {
+      tribSnapRef.current = { startedAt: performance.now(), snap: prefetchSnap() };
+    } else if (pendingTribNow && tribSnapRef.current && !tribSnapRef.current.snap) {
+      tribSnapRef.current.snap = prefetchSnap();
+    }
+    if (!pendingTribNow && !tribResult) tribSnapRef.current = null;
+    // 渡劫結束後補備緩衝集（待渡期間伺服器只備下一集、不備緩衝）
+    if (prevTribRef.current && !pendingTribNow) void api.prefetchNext({}).catch(() => null);
+    prevTribRef.current = pendingTribNow;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingTribNow, prefetchStatus]);
 
   // 中途離開再回來：存檔還在序章階段就接著顯示序章、背景補生成第一章
   const needsOpening = Boolean(gameState && !gameState.openingReady);
@@ -427,19 +553,104 @@ export function App() {
     : /打臉|立威|清算|大比|擂台/.test(state.lastDelta?.eventType ?? "") ? "faceslap"
     : "village";
 
+  // 推進劇情：排程集/坊市集先進機緣互動，背後同時推進（chooseOption）＋預生成下一集，
+  // 互動結束無縫接劇情——互動遮住生成等待，不再是劇情備好後的手動小遊戲。
+  // 結算順序：劇情先入帳、互動後結算，避免兩邊同時寫存檔競態覆寫。
+  const handleAdvance = (args: { index: number; prepItemIds: string[]; prepDrawnNames: string[] }) => {
+    if (!state || busy) return;
+    advanceT0Ref.current = Date.now();
+    setPendingChoice(state.options[args.index]?.label ?? null);
+    const fromTurn = state.turn;
+    const pf = prefetchRef.current;
+    const run = async () => {
+      let waitedMs = 0;
+      if (pf && pf.turn === fromTurn) {
+        setWaitingPrefetch(true);
+        const waitStart = Date.now();
+        await Promise.race([
+          pf.promise,
+          new Promise((resolve) => window.setTimeout(resolve, 45000)),
+        ]).catch(() => null);
+        waitedMs = Date.now() - waitStart;
+        setWaitingPrefetch(false);
+      }
+      return choose.mutateAsync({ ...args, waitedMs, expectedTurn: fromTurn });
+    };
+    const kind = dueStoryEvent(state, deferredEventRef.current);
+    const advancePromise = run();
+    advancePromiseRef.current = advancePromise;
+    if (!kind) {
+      void advancePromise.catch(() => null);
+      return;
+    }
+    eventSettleFailedRef.current = false;
+    const snap: PrefetchSnap = {
+      startedAt: pf && pf.turn === fromTurn ? pf.startedAt : performance.now(),
+      readyAt: null, episodeReadyAt: null, promise: Promise.resolve(null),
+    };
+    snap.promise = advancePromise.then(async () => {
+      snap.episodeReadyAt = performance.now();
+      // 推演窗口延伸到下一集預生成備好：互動期間背後一直在生成，遮等待照實量測
+      await new Promise((resolve) => window.setTimeout(resolve, 300));
+      const pf2 = prefetchRef.current;
+      if (pf2 && pf2.turn === fromTurn + 1) {
+        await Promise.race([
+          pf2.promise,
+          new Promise((resolve) => window.setTimeout(resolve, 60000)),
+        ]).catch(() => null);
+      }
+      snap.readyAt = performance.now();
+    }).catch(() => {
+      snap.episodeReadyAt = performance.now();
+      snap.readyAt = performance.now();
+    });
+    setStoryEvent({ kind, snapshot: state, snap });
+  };
+  const closeStoryEvent = (kind: StoryEventKind, settled: boolean) => {
+    setStoryEvent(null);
+    setTab("story"); scrollTop();
+    if (!settled || eventSettleFailedRef.current) {
+      // 先離開不消失：抑制一次推進，下下次推進再自動進場（存錢/改天再切）
+      deferredEventRef.current[kind] = (state?.turn ?? 0) + 1;
+      if (!eventSettleFailedRef.current) {
+        showToast(kind === "auction"
+          ? "🔨 先離開拍賣會——推進一集存錢，之後推進會再自動進場"
+          : "🪨 先離開賭石攤——之後推進路過坊市會再自動進攤");
+      }
+    } else {
+      showToast(kind === "auction"
+        ? "🔨 競拍結算已注入下一集劇情，推進看承接"
+        : "🪨 切石結算已注入下一集劇情，推進看承接");
+    }
+    eventSettleFailedRef.current = false;
+  };
+  const settleAfterAdvance = async <T,>(settle: () => Promise<T>): Promise<T> => {
+    try {
+      await advancePromiseRef.current;
+    } catch {
+      eventSettleFailedRef.current = true;
+      throw new Error("劇情推進失敗，本次機緣未結算——下次推進會再自動進場");
+    }
+    return settle();
+  };
+
   return (
     <div className="min-h-screen">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
-      {busy && <WaitingOverlay state={state} pendingChoice={pendingChoice} />}
-      {state && !showPrologue && (state.pendingTribulation || tribResult) && (
+      {busy && !storyEvent && <WaitingOverlay state={state} pendingChoice={pendingChoice} />}
+      {state && !showPrologue && !storyEvent && (state.pendingTribulation || tribResult) && (
         <TribulationOverlay
           state={state} result={tribResult}
           resolving={resolveTrib.isPending}
-          onResolve={(method) => resolveTrib.mutate(method)}
+          onResolve={(method, timingScore, perfectCount) => resolveTrib.mutate({ method, timingScore, perfectCount })}
           onClose={() => { setTribResult(null); scrollTop(); }}
         />
       )}
-      {breakthroughAnim && state && !showPrologue && !state.pendingTribulation && !tribResult && (
+      {state && state.ascensionChoicePending && !showPrologue && !storyEvent && !state.pendingTribulation && !tribResult && (
+        <AscensionChoiceOverlay state={state} busy={ascension.isPending}
+          onChoice={(c) => ascension.mutate(c)} />
+      )}
+      {breakthroughAnim && state && !showPrologue && !storyEvent && !state.pendingTribulation && !tribResult && (
         <BreakthroughOverlay
           realmIdx={breakthroughAnim.realmIdx} layers={breakthroughAnim.layers}
           power={powerOf(state)}
@@ -450,6 +661,24 @@ export function App() {
         <DrawResultModal drawn={drawn} copied={drawCopied} notices={drawNotices} summary={drawSummary}
           onClose={() => { setDrawModalOpen(false); setDrawn(null); setDrawNotices([]); setDrawCopied(false); setDrawSummary(null); }} />
       )}
+      {storyEvent?.kind === "auction" && (
+        <AuctionOverlay state={storyEvent.snapshot} settling={settleAuction.isPending}
+          snap={storyEvent.snap}
+          onSettle={(result, finalPrice) => settleAfterAdvance(async () => {
+            const r = await settleAuction.mutateAsync({ result, finalPrice });
+            return { message: r.message, itemLabel: r.itemLabel, debut: r.debut };
+          })}
+          onClose={(settled) => closeStoryEvent("auction", settled)} />
+      )}
+      {storyEvent?.kind === "stone" && (
+        <StoneOverlay state={storyEvent.snapshot} settling={settleStone.isPending}
+          snap={storyEvent.snap}
+          onSettle={(args) => settleAfterAdvance(async () => {
+            const r = await settleStone.mutateAsync(args);
+            return { outcome: r.outcome, message: r.message, itemLabel: r.itemLabel, stonesDelta: r.stonesDelta, debut: r.debut };
+          })}
+          onClose={(settled) => closeStoryEvent("stone", settled)} />
+      )}
       {toast && (
         <div className="notice-in fixed inset-x-4 top-safe-offset-4 z-50 mx-auto max-w-md rounded-xl border border-[rgba(232,182,76,0.6)] bg-[#171207] px-4 py-3 text-center text-sm text-[#ffd75e] shadow-lg" role="status">
           {toast}
@@ -457,8 +686,13 @@ export function App() {
       )}
 
       <div className="mx-auto w-full max-w-2xl px-4 pt-3">
-        <BgmControl scene={bgmScene}
-          variant={state?.status === "playing" && tab === "log" ? "full" : "toggle"} />
+        <div className="flex items-start justify-end gap-2">
+          <SfxToggle />
+          <div className="min-w-0 flex-1">
+            <BgmControl scene={bgmScene}
+              variant={state?.status === "playing" && tab === "log" ? "full" : "toggle"} />
+          </div>
+        </div>
       </div>
       {!state ? (
         <StartScreen
@@ -500,7 +734,7 @@ export function App() {
             ) : tab === "story" && prepIndex !== null ? (
               <PrepScreen
                 state={state} shop={game.data?.shop ?? []}
-                option={state.options[prepIndex]}
+                option={state.options[prepIndex]} storyDeferred={deferredEventRef.current}
                 prepItemIds={prepItemIds} prepDrawnNames={prepDrawnNames}
                 onToggleItem={(id) => setPrepItemIds((prev) =>
                   prev.includes(id) ? prev.filter((x) => x !== id) : prev.length >= 3 ? prev : [...prev, id])}
@@ -519,34 +753,15 @@ export function App() {
                 }}
                 onBuy={(id) => buy.mutate(id)} buying={buy.isPending}
                 onBack={() => { setPrepIndex(null); setPrepItemIds([]); setPrepDrawnNames([]); setPrepDrawLog([]); }}
-                onAdvance={(skip) => {
-                  advanceT0Ref.current = Date.now();
-                  setPendingChoice(state.options[prepIndex]?.label ?? null);
-                  const args = {
-                    index: prepIndex,
-                    prepItemIds: skip ? [] : prepItemIds,
-                    prepDrawnNames: skip ? [] : prepDrawnNames,
-                  };
-                  const pf = prefetchRef.current;
-                  if (pf && pf.turn === state.turn) {
-                    // 背景預生成還沒好就等它；等了多久老實記進本集等待統計
-                    setWaitingPrefetch(true);
-                    const waitStart = Date.now();
-                    void Promise.race([
-                      pf.promise,
-                      new Promise((resolve) => window.setTimeout(resolve, 45000)),
-                    ]).finally(() => {
-                      setWaitingPrefetch(false);
-                      choose.mutate({ ...args, waitedMs: Date.now() - waitStart });
-                    });
-                  } else {
-                    choose.mutate({ ...args, waitedMs: 0 });
-                  }
-                }}
-                advancing={choose.isPending}
+                onAdvance={(skip) => handleAdvance({
+                  index: prepIndex,
+                  prepItemIds: skip ? [] : prepItemIds,
+                  prepDrawnNames: skip ? [] : prepDrawnNames,
+                })}
+                advancing={busy}
               />
             ) : tab === "story" ? (
-              <StoryTab state={state} choosing={choose.isPending} lastElapsed={lastElapsed} prefetchStatus={prefetchStatus}
+              <StoryTab state={state} choosing={busy} lastElapsed={lastElapsed} prefetchStatus={prefetchStatus}
                 onChoose={(i) => { setPrepIndex(i); setPrepItemIds([]); setPrepDrawnNames([]); setPrepDrawLog([]); }} />
             ) : tab === "bag" ? (
               <BagTab state={state} onUse={(id) => useItem.mutate(id)} using={useItem.isPending}
@@ -763,18 +978,15 @@ function createBgmEngine(scene: BgmScene, volume: number): BgmEngine {
   return engine;
 }
 
-// 原曲串流兩種音源（紀錄頁可切，預設 Apple）：
-// ① Apple Music 官方 30 秒試聽直鏈（無廣告，播完循環同一首）
-// ② B站官方嵌入 player.bilibili.com（整首 1 小時/10 小時循環版、danmaku=0 關彈幕、
-//    播放器最小化隱藏；載入失敗自動退回 Apple 試聽）
-// 預設曲目囚籠：開啟即播囚籠完整循環，不自動切去 Overturn/REVENGE；
+// 原曲串流音源：Apple Music 官方 30 秒試聽直鏈（無廣告，播完循環同一首）
+// 預設曲目囚籠：開啟即播囚籠試聽循環，不自動切去 Overturn/REVENGE；
 // 其他曲目只在紀錄頁手動選，場景排隊預設也以囚籠為主。
 // Apple 試聽載入失敗退回上方 WebAudio 合成。
-interface BgmTrack { id: string; title: string; short: string; url: string; bili: string; volFactor: number }
+interface BgmTrack { id: string; title: string; short: string; url: string; volFactor: number }
 const BGM_TRACKS: BgmTrack[] = [
-  { id: "qiulao", title: "囚籠 Ashe", short: "囚籠", url: "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/4c/92/e6/4c92e6a7-5401-4106-c9d8-37bd554d6d48/mzaf_9234015137128142648.plus.aac.p.m4a", bili: "BV1Mt476wEM5", volFactor: 0.9 },
-  { id: "overturn", title: "Overturn（反轉進行曲）GFY1994", short: "Overturn", url: "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/e0/4f/65/e04f6578-0d7c-fabc-6ac0-02417bb6e587/mzaf_3381717397143344812.plus.aac.p.m4a", bili: "BV1JkRhB4ErT", volFactor: 1 },
-  { id: "revenge", title: "REVENGE (Super Slowed) 1HXSX", short: "REVENGE", url: "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/1a/2e/96/1a2e962c-c044-07ad-d30e-4ad450476e7e/mzaf_1084949390464269104.plus.aac.p.m4a", bili: "BV1hTDaBvEwS", volFactor: 1 },
+  { id: "qiulao", title: "囚籠 Ashe", short: "囚籠", url: "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/4c/92/e6/4c92e6a7-5401-4106-c9d8-37bd554d6d48/mzaf_9234015137128142648.plus.aac.p.m4a", volFactor: 0.9 },
+  { id: "overturn", title: "Overturn（反轉進行曲）GFY1994", short: "Overturn", url: "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/e0/4f/65/e04f6578-0d7c-fabc-6ac0-02417bb6e587/mzaf_3381717397143344812.plus.aac.p.m4a", volFactor: 1 },
+  { id: "revenge", title: "REVENGE (Super Slowed) 1HXSX", short: "REVENGE", url: "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/1a/2e/96/1a2e962c-c044-07ad-d30e-4ad450476e7e/mzaf_1084949390464269104.plus.aac.p.m4a", volFactor: 1 },
 ];
 const DEFAULT_TRACK = "qiulao";
 const SCENE_TRACK: Record<BgmScene, string> = {
@@ -790,29 +1002,31 @@ const rotationNext = (id: string): string => {
 };
 const fmtTime = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 
+// 固定混音（無音量滑桿，只留音樂/音效開關）：BGM 壓低當底、音效固定壓過
+// （fx.tsx SFX_FIXED_GAIN），關鍵音 duck 至 1/4。iOS Safari 不吃
+// HTMLAudioElement.volume，原曲一律經 WebAudio GainNode 控制增益才有效；
+// 合成 BGM 音量本就較低，固定增益略高於原曲。
+const BGM_FIXED_GAIN = 0.2;
+const BGM_SYNTH_FIXED_GAIN = 0.3;
+const BGM_DUCK_FACTOR = 0.25;
+
 function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
   // 預設開啟（記住開關）；瀏覽器擋自動播放，第一次任意觸控即開始播囚籠
   const [on, setOn] = useState(() => localStorage.getItem("bgm-on") !== "0");
-  const [biliNonce, setBiliNonce] = useState(0);
-  const [mode, setMode] = useState<"audio" | "synth" | "bilibili" | null>(null);
-  const [source, setSource] = useState<"apple" | "bilibili">(() =>
-    localStorage.getItem("bgm-source") === "bilibili" ? "bilibili" : "apple");
+  const [mode, setMode] = useState<"audio" | "synth" | null>(null);
   const [notice, setNotice] = useState(() =>
     localStorage.getItem("bgm-on") !== "0" ? "點任意處開始播放囚籠" : "");
   const [currentId, setCurrentId] = useState(DEFAULT_TRACK);
   const [repeatOne, setRepeatOne] = useState(false);
   const [progress, setProgress] = useState({ t: 0, d: 0 });
-  const [volume, setVolume] = useState(() => {
-    const saved = Number(localStorage.getItem("bgm-volume"));
-    return saved > 0 && saved <= 1 ? saved : 0.5;
-  });
   const engineRef = useRef<BgmEngine | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  // 原曲增益節點（固定混音；iOS 不吃 audio.volume，必須走 WebAudio）
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioGainRef = useRef<GainNode | null>(null);
   const fadeRef = useRef<number | undefined>(undefined);
   const sceneRef = useRef(props.scene);
   sceneRef.current = props.scene;
-  const volumeRef = useRef(volume);
-  volumeRef.current = volume;
   const onRef = useRef(on);
   onRef.current = on;
   const currentRef = useRef(currentId);
@@ -823,28 +1037,88 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
   modeRef.current = mode;
   const playedRef = useRef(false);
   const playTokenRef = useRef(0);
-  const sourceRef = useRef(source);
-  sourceRef.current = source;
-  const biliLoadedRef = useRef(false);
-  const biliTimerRef = useRef<number | undefined>(undefined);
 
   const current = trackById(currentId);
   const queuedId = SCENE_TRACK[props.scene];
   const nextId = repeatOne || queuedId === currentId ? currentId : queuedId;
-  const targetVol = () => Math.min(1, volumeRef.current * trackById(currentRef.current).volFactor);
+  const targetVol = () => BGM_FIXED_GAIN * trackById(currentRef.current).volFactor;
+
+  // 目前增益：優先 GainNode（iOS 有效），圖建不起來才退回 audio.volume
+  const getLevel = () => audioGainRef.current?.gain.value ?? audioRef.current?.volume ?? 0;
+  const setLevel = (v: number) => {
+    const level = Math.max(0, Math.min(1, v));
+    if (audioGainRef.current) audioGainRef.current.gain.value = level;
+    else if (audioRef.current) audioRef.current.volume = level;
+  };
+
+  // 把 <audio> 接上 WebAudio 增益（只需一次；需使用者手勢後呼叫，iOS 才出聲）
+  const ensureAudioGraph = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audioCtxRef.current) {
+      if (audioCtxRef.current.state === "suspended") void audioCtxRef.current.resume();
+      return;
+    }
+    try {
+      const AC = window.AudioContext
+        ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      ctx.createMediaElementSource(audio).connect(gain).connect(ctx.destination);
+      audio.volume = 1; // 增益節點為唯一音量控制
+      audioCtxRef.current = ctx;
+      audioGainRef.current = gain;
+      if (ctx.state === "suspended") void ctx.resume();
+    } catch {
+      // 建圖失敗（舊瀏覽器）：退回 audio.volume 固定值，桌面仍有效
+      audioCtxRef.current = null;
+      audioGainRef.current = null;
+    }
+  };
 
   const fadeAudio = (to: number, ms: number, done?: () => void) => {
-    const audio = audioRef.current;
-    if (!audio) { done?.(); return; }
+    if (!audioRef.current) { done?.(); return; }
     window.clearInterval(fadeRef.current);
-    const from = audio.volume;
+    const from = getLevel();
     const t0 = Date.now();
     fadeRef.current = window.setInterval(() => {
       const k = Math.min(1, (Date.now() - t0) / ms);
-      audio.volume = Math.max(0, Math.min(1, from + (to - from) * k));
+      setLevel(from + (to - from) * k);
       if (k >= 1) { window.clearInterval(fadeRef.current); done?.(); }
     }, 40);
   };
+
+  // 關鍵音效 duck BGM：突破/渡劫/登場等專屬音響起時，BGM 壓到約 1/4 讓位，結束恢復
+  const duckTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const onDuck = (ev: Event) => {
+      if (!onRef.current) return;
+      const ms = (ev as CustomEvent<{ ms: number }>).detail?.ms ?? 1600;
+      window.clearTimeout(duckTimerRef.current);
+      if (modeRef.current === "audio" && audioRef.current) {
+        fadeAudio(targetVol() * BGM_DUCK_FACTOR, 180);
+      }
+      const e = engineRef.current;
+      if (e && modeRef.current === "synth") {
+        e.master.gain.cancelScheduledValues(e.ctx.currentTime);
+        e.master.gain.linearRampToValueAtTime(BGM_SYNTH_FIXED_GAIN * BGM_DUCK_FACTOR, e.ctx.currentTime + 0.18);
+      }
+      duckTimerRef.current = window.setTimeout(() => {
+        if (!onRef.current) return;
+        if (modeRef.current === "audio" && audioRef.current) fadeAudio(targetVol(), 500);
+        const eng = engineRef.current;
+        if (eng && modeRef.current === "synth") {
+          eng.master.gain.cancelScheduledValues(eng.ctx.currentTime);
+          eng.master.gain.linearRampToValueAtTime(BGM_SYNTH_FIXED_GAIN, eng.ctx.currentTime + 0.5);
+        }
+      }, ms);
+    };
+    window.addEventListener("sfx-duck", onDuck);
+    return () => { window.removeEventListener("sfx-duck", onDuck); window.clearTimeout(duckTimerRef.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const startSynth = (why: string) => {
     setMode("synth");
@@ -852,7 +1126,7 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
     setNotice(why);
     audioRef.current?.pause();
     if (!engineRef.current) {
-      engineRef.current = createBgmEngine(sceneRef.current, volumeRef.current);
+      engineRef.current = createBgmEngine(sceneRef.current, BGM_SYNTH_FIXED_GAIN);
     } else {
       const e = engineRef.current;
       e.scene = sceneRef.current; e.pendingScene = null; e.step = 0;
@@ -861,35 +1135,12 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
       const now = e.ctx.currentTime;
       e.master.gain.cancelScheduledValues(now);
       e.master.gain.setValueAtTime(0, now);
-      e.master.gain.linearRampToValueAtTime(volumeRef.current, now + 0.6);
+      e.master.gain.linearRampToValueAtTime(BGM_SYNTH_FIXED_GAIN, now + 0.6);
     }
   };
 
   // 播一首完整曲目（不 loop，播完由 onEnded 決定下一首）
   const playTrack = (id: string) => {
-    if (sourceRef.current === "bilibili") {
-      // B站整首循環版：換曲只換 iframe src，播完不切（1 小時/10 小時版）
-      setCurrentId(id);
-      currentRef.current = id;
-      setMode("bilibili");
-      modeRef.current = "bilibili";
-      setNotice("B站整首循環載入中…");
-      biliLoadedRef.current = false;
-      window.clearTimeout(biliTimerRef.current);
-      const token = ++playTokenRef.current;
-      biliTimerRef.current = window.setTimeout(() => {
-        if (!biliLoadedRef.current && onRef.current && playTokenRef.current === token
-          && sourceRef.current === "bilibili") {
-          setSource("apple");
-          sourceRef.current = "apple";
-          localStorage.setItem("bgm-source", "apple");
-          setNotice("B站載入失敗，已退回 Apple 試聽");
-          playTrack(currentRef.current);
-        }
-      }, 12000);
-      audioRef.current?.pause();
-      return;
-    }
     const audio = audioRef.current;
     const track = trackById(id);
     setCurrentId(id);
@@ -912,27 +1163,31 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
       modeRef.current = "audio";
       setNotice("");
     };
+    ensureAudioGraph();
     audio.loop = false;
     audio.src = track.url;
-    audio.volume = 0;
+    setLevel(0);
     audio.play()
       .then(() => { if (playTokenRef.current === token) fadeAudio(targetVol(), 600); })
       .catch(fail);
     window.setTimeout(() => { if (!settled && audio.readyState < 3) fail(); }, 9000);
   };
 
-  // 一首播完：預設囚籠完整循環；手動選的其他曲目播完回囚籠，不自動輪播
+  // 一首播完：預設囚籠試聽循環；手動選的其他曲目播完回囚籠，不自動輪播
   const handleEnded = () => {
     if (!onRef.current) return;
     const cur = currentRef.current;
     playTrack(repeatRef.current || cur === DEFAULT_TRACK ? cur : DEFAULT_TRACK);
   };
 
+  // 固定混音後舊音量偏好不再讀取，清掉殘留
+  useEffect(() => { localStorage.removeItem("bgm-volume"); }, []);
+
   useEffect(() => () => {
     const e = engineRef.current;
     if (e) { window.clearInterval(e.timer); void e.ctx.close(); }
+    if (audioCtxRef.current) void audioCtxRef.current.close();
     window.clearInterval(fadeRef.current);
-    window.clearTimeout(biliTimerRef.current);
     audioRef.current?.pause();
   }, []);
 
@@ -947,10 +1202,9 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
     setOn(true);
     onRef.current = true;
     localStorage.setItem("bgm-on", "1");
-    setNotice(sourceRef.current === "bilibili" ? "B站整首循環載入中…" : "原曲載入中…");
+    setNotice("原曲載入中…");
     const startId = playedRef.current ? currentRef.current : DEFAULT_TRACK;
     playedRef.current = true;
-    if (sourceRef.current === "bilibili") setBiliNonce((n) => n + 1);
     playTrack(startId);
   };
 
@@ -971,7 +1225,6 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
     if (on) {
       localStorage.setItem("bgm-on", "0");
       playTokenRef.current += 1;
-      window.clearTimeout(biliTimerRef.current);
       fadeAudio(0, 350, () => audioRef.current?.pause());
       const e = engineRef.current;
       if (e) {
@@ -993,28 +1246,19 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
     if (!on) { toggle(); return; }
     playTrack(rotationNext(currentRef.current));
   };
-  const switchSource = (next: "apple" | "bilibili") => {
-    if (next === sourceRef.current) return;
-    setSource(next);
-    sourceRef.current = next;
-    localStorage.setItem("bgm-source", next);
-    if (!onRef.current) { setNotice(""); return; }
-    localStorage.setItem("bgm-on", "1");
-    playedRef.current = true;
-    playTrack(currentRef.current);
-  };
   const selectTrack = (id: string) => {
     if (on && id === currentRef.current && modeRef.current !== "synth") return;
     setOn(true);
     onRef.current = true;
     localStorage.setItem("bgm-on", "1");
     playedRef.current = true;
-    setNotice(sourceRef.current === "bilibili" ? "B站整首循環載入中…" : "原曲載入中…");
+    setNotice("原曲載入中…");
     playTrack(id);
   };
 
   const audioEl = (
-    <audio ref={audioRef} preload="none" aria-hidden
+    // crossOrigin：Apple 試聽回 CORS *，經 WebAudio 增益才不會被靜音
+    <audio ref={audioRef} preload="none" crossOrigin="anonymous" aria-hidden
       onEnded={handleEnded}
       onTimeUpdate={(ev) => {
         const a = ev.currentTarget;
@@ -1023,28 +1267,18 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
         // 結尾最後 0.9 秒輕淡出，下一首淡入接上，不硬切
         const remain = a.duration - a.currentTime;
         if (onRef.current && modeRef.current === "audio" && remain < 0.9 && remain > 0) {
-          a.volume = Math.max(0, targetVol() * (remain / 0.9));
+          setLevel(targetVol() * (remain / 0.9));
         }
       }} />
   );
 
-  const biliEl = on && source === "bilibili" ? (
-    <iframe key={`${current.bili}-${biliNonce}`} title={`B站播放器 ${current.title}`} aria-hidden tabIndex={-1}
-      src={`https://player.bilibili.com/player.html?bvid=${current.bili}&page=1&high_quality=1&danmaku=0&autoplay=1`}
-      allow="autoplay; fullscreen" referrerPolicy="no-referrer-when-downgrade"
-      onLoad={() => { biliLoadedRef.current = true; setNotice("播放器已載入，若沒聲音請在紀錄頁切回 Apple 試聽"); }}
-      onError={() => { biliLoadedRef.current = false; }}
-      className="pointer-events-none absolute h-px w-px opacity-0" />
-  ) : null;
-
-  // 主頁面只留小開關；完整控制（選曲/下一首/循環/音量/進度/音源）在紀錄頁。
+  // 主頁面只留小開關；紀錄頁完整控制（選曲/下一首/循環/進度），音量固定混音無滑桿。
   // 同一個元件實例切換長相，audio 元素位置固定，切頁不中斷播放。
   if (props.variant === "toggle") {
     return (
       <div className="relative mb-2 flex justify-end" aria-label="背景音樂開關">
         {audioEl}
-        {biliEl}
-        <button type="button" data-bgm-toggle onClick={toggle} aria-pressed={on}
+        <button type="button" data-bgm-toggle data-sfx="none" onClick={toggle} aria-pressed={on}
           aria-label={on ? "關閉背景音樂" : "開啟背景音樂"}
           className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${on
             ? "bg-[var(--accent)] text-[var(--on-accent)]"
@@ -1058,9 +1292,8 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
   return (
     <div className="relative mb-3 rounded-xl border border-[var(--border)] bg-black/30 px-3 py-2" aria-label="背景音樂控制">
       {audioEl}
-      {biliEl}
       <div className="flex items-center gap-2.5">
-        <button type="button" data-bgm-toggle onClick={toggle} aria-pressed={on}
+        <button type="button" data-bgm-toggle data-sfx="none" onClick={toggle} aria-pressed={on}
           aria-label={on ? "關閉背景音樂" : "開啟背景音樂"}
           className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold ${on
             ? "bg-[var(--accent)] text-[var(--on-accent)]"
@@ -1069,50 +1302,11 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
         </button>
         <span className="min-w-0 flex-1 truncate text-xs text-[var(--dim)]">
           {on
-            ? mode === "bilibili" ? `B站整首循環：${current.title}${notice ? `（${notice}）` : ""}`
-              : mode === "audio" ? `播放中：${current.title}`
+            ? mode === "audio" ? `播放中：${current.title}`
               : mode === "synth" ? `合成播放中：${BGM_LABEL[props.scene]}`
               : notice || "載入中…"
-            : "BGM 已關；開啟即播囚籠完整循環，選曲與音源在這裡手動換"}
+            : "BGM 已關；開啟即播囚籠試聽循環，選曲在這裡手動換"}
         </span>
-        <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--dim)]">
-          音量
-          <input type="range" min={0.05} max={1} step={0.05} value={volume}
-            disabled={source === "bilibili"}
-            aria-label="BGM 音量"
-            onChange={(ev) => {
-              const v = Number(ev.target.value);
-              setVolume(v);
-              volumeRef.current = v;
-              localStorage.setItem("bgm-volume", String(v));
-              if (modeRef.current === "audio" && audioRef.current) {
-                audioRef.current.volume = Math.min(1, v * current.volFactor);
-              }
-              const e = engineRef.current;
-              if (e && on && modeRef.current === "synth") e.master.gain.linearRampToValueAtTime(v, e.ctx.currentTime + 0.15);
-            }}
-            className="w-20 accent-[var(--accent)]" />
-        </label>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="BGM 音源選擇">
-        <span className="text-[11px] text-[var(--dim)]">音源</span>
-        <button type="button" aria-pressed={source === "apple"} aria-label="音源 Apple 試聽"
-          onClick={() => switchSource("apple")}
-          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${source === "apple"
-            ? "bg-[var(--accent)] text-[var(--on-accent)]"
-            : "border border-[var(--border)] text-[var(--dim)]"}`}>
-          🍎 Apple 試聽 30 秒
-        </button>
-        <button type="button" aria-pressed={source === "bilibili"} aria-label="音源 B站整首循環"
-          onClick={() => switchSource("bilibili")}
-          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${source === "bilibili"
-            ? "bg-[var(--accent)] text-[var(--on-accent)]"
-            : "border border-[var(--border)] text-[var(--dim)]"}`}>
-          📺 B站整首循環
-        </button>
-        {source === "bilibili" && (
-          <span className="text-[11px] text-[var(--dim)]">整首循環不切歌，音量用系統音量</span>
-        )}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {BGM_TRACKS.map((t) => (
@@ -1147,12 +1341,12 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
             {fmtTime(progress.t)} / {progress.d > 0 ? fmtTime(progress.d) : "--:--"}
             ・播完：{trackById(nextId).short}
             {repeatOne ? "（單曲循環）"
-              : currentId === DEFAULT_TRACK ? "（囚籠完整循環）"
+              : currentId === DEFAULT_TRACK ? "（囚籠試聽循環）"
               : "（手動曲目播完回囚籠）"}
           </p>
         </div>
       )}
-      {on && notice && mode !== "bilibili" && (
+      {on && notice && (
         <p className="mt-1.5 text-[11px] text-[#ff9a8a]">{notice}</p>
       )}
     </div>
@@ -1160,8 +1354,61 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
 }
 
 // ---------- 小層突破動畫（1.5 秒，可跳過） ----------
+// 飛升/登天道選擇：繼續仙界篇無盡爽下去，或重生繼承——永不強制結束
+function AscensionChoiceOverlay(props: { state: GameState; busy: boolean; onChoice: (c: "continue" | "rebirth") => void }) {
+  const [confirmRebirth, setConfirmRebirth] = useState(false);
+  const { state } = props;
+  const major = majorOf(state.realmIdx);
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm" role="dialog" aria-modal="true"
+      aria-label="飛升選擇：繼續仙界篇或重生繼承" data-sfx-zone="custom">
+      <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-5 py-8 pb-safe-offset-28 [&>*]:shrink-0">
+        <p className="text-center text-5xl" aria-hidden>🌈</p>
+        <h2 className="font-display mt-3 text-center text-3xl font-black leading-normal text-[#ffd75e]">
+          {major >= 15 ? "登臨天道" : "白日飛升"}
+        </h2>
+        <p className="mt-2 text-center text-sm leading-relaxed text-[var(--dim)]">
+          {state.name}已踏入{realmName(state.realmIdx)}——仙門之後不是終點。
+          {major >= 15 ? "天道之上還有重天，" : "真仙、金仙、太乙、大羅、準聖、聖人、天道，"}
+          修仙之路無盡延續。接下來，怎麼爽？
+        </p>
+        <button type="button" disabled={props.busy} onClick={() => props.onChoice("continue")}
+          aria-label="繼續仙界篇爽下去"
+          className="font-display mt-6 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.35)] disabled:opacity-50">
+          ⚡ 繼續{major >= 15 ? "登天" : "仙界篇"}，爽下去
+        </button>
+        <p className="mt-1.5 text-center text-xs text-[var(--dim)]">境界、寶物、靈石全保留，劇情無盡推進</p>
+        {!confirmRebirth ? (
+          <button type="button" disabled={props.busy} onClick={() => setConfirmRebirth(true)}
+            aria-label="重生繼承"
+            className="mt-5 w-full rounded-xl border border-[rgba(63,216,199,0.6)] py-3.5 text-base font-black leading-normal text-[var(--jade)] disabled:opacity-50">
+            ♻️ 重生繼承，重新打臉
+          </button>
+        ) : (
+          <div className="mt-5 rounded-xl border border-[rgba(63,216,199,0.5)] bg-[rgba(63,216,199,0.06)] p-4">
+            <p className="text-sm leading-relaxed">
+              重生回煉氣一層，保留：專屬被動寶物 {state.protoCollection.length} 件、稱號「前世・{state.identityTitle || realmName(state.realmIdx)}」（修煉 +20%）、靈根與成就，另送抽卡券 10 張。
+            </p>
+            <button type="button" disabled={props.busy} onClick={() => props.onChoice("rebirth")}
+              aria-label="確認重生繼承"
+              className="font-display mt-3 w-full rounded-xl bg-[var(--jade)] py-3.5 text-lg font-black leading-normal text-[#04241f] disabled:opacity-50">
+              確認重生
+            </button>
+            <button type="button" disabled={props.busy} onClick={() => setConfirmRebirth(false)}
+              aria-label="取消重生"
+              className="mt-2 w-full rounded-xl border border-[var(--border)] py-2.5 text-sm text-[var(--dim)]">
+              先不重生
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function BreakthroughOverlay(props: { realmIdx: number; layers: number; power: number; onClose: () => void }) {
   useEffect(() => {
+    sfx.breakthrough(); vibrate([30, 40, 60]);
     const timer = window.setTimeout(props.onClose, 1700);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1182,7 +1429,7 @@ function BreakthroughOverlay(props: { realmIdx: number; layers: number; power: n
           style={{ left: `${left}%`, animationDelay: `${(i % 5) * 0.18}s` }} />
       ))}
       <p className="relative text-sm tracking-[0.5em] text-[var(--jade)]">靈 氣 匯 聚</p>
-      <p className="font-display realm-pop relative mt-3 text-center text-6xl font-black text-[#ffd75e] drop-shadow-[0_0_32px_rgba(255,200,60,0.8)]">
+      <p className="font-display realm-pop relative mt-3 whitespace-nowrap text-center text-[clamp(2.5rem,14vw,3.75rem)] font-black text-[#ffd75e] drop-shadow-[0_0_32px_rgba(255,200,60,0.8)]">
         {realmName(props.realmIdx)}
       </p>
       <p className="font-display relative mt-3 text-2xl font-black tracking-[0.35em] text-[var(--text)]">
@@ -1211,7 +1458,7 @@ const TRIB_METHOD_LABELS: Record<string, Record<TribMethod, string>> = {
 
 function TribulationOverlay(props: {
   state: GameState; result: TribResult | null; resolving: boolean;
-  onResolve: (method: TribMethod) => void; onClose: () => void;
+  onResolve: (method: TribMethod, timingScore: number, perfectCount: number) => void; onClose: () => void;
 }) {
   const pending = props.state.pendingTribulation;
   const result = props.result;
@@ -1220,24 +1467,104 @@ function TribulationOverlay(props: {
   const boltName = result?.boltName ?? pending?.boltName ?? "青雷";
   const dangerLabel = result?.dangerLabel ?? pending?.dangerLabel ?? "三道青雷，雷雲初聚";
   const cfg = { icon: TRIB_ICON[kind] ?? "⚡", color: pending?.boltColor ?? "#ffd75e" };
-  const [phase, setPhase] = useState<"gather" | "strikes" | "choose">("gather");
-  const [strike, setStrike] = useState(0);
-  const skippedRef = useRef(false);
+  const isGate = kind === "築基試煉";
+  // 先選法再演：雷雲匯聚（短）→ 選渡法 → 逐道時機抵擋 → 結算
+  const [phase, setPhase] = useState<"gather" | "choose" | "strikes">("gather");
+  const [method, setMethod] = useState<TribMethod | null>(null);
+  const [boltIdx, setBoltIdx] = useState(0); // 目前第幾道（0-based）
+  const [boltState, setBoltState] = useState<"charge" | "struck">("charge");
+  const [grades, setGrades] = useState<{ label: string; score: number }[]>([]);
+  const [lastGrade, setLastGrade] = useState<{ label: string; score: number } | null>(null);
+  const [fast, setFast] = useState(false);
+  const timersRef = useRef<number[]>([]);
+  const chargeStartRef = useRef(0);
+  const resolvedRef = useRef(false);
+  const gradesRef = useRef<{ label: string; score: number }[]>([]);
+  const fastRef = useRef(false);
 
+  const later = (fn: () => void, ms: number) => {
+    timersRef.current.push(window.setTimeout(fn, fastRef.current ? Math.min(ms, 160) : ms));
+  };
+  useEffect(() => () => timersRef.current.forEach((t) => window.clearTimeout(t)), []);
+
+  // 雷雲匯聚兩拍就進選法，不再劈完才選
   useEffect(() => {
     if (result) return;
-    // 道數越多劈越密：三道青雷慢慢劈，九道滅世黑雷連珠炮（都可跳過）
-    const gap = bolts <= 3 ? 750 : bolts <= 6 ? 520 : 400;
-    const timers = [window.setTimeout(() => {
-      if (!skippedRef.current) { setPhase("strikes"); setStrike(1); }
-    }, 1000)];
-    for (let n = 2; n <= bolts; n++) {
-      timers.push(window.setTimeout(() => { if (!skippedRef.current) setStrike(n); }, 1000 + (n - 1) * gap));
-    }
-    timers.push(window.setTimeout(() => { if (!skippedRef.current) setPhase("choose"); }, 1000 + bolts * gap));
-    return () => timers.forEach((t) => window.clearTimeout(t));
+    sfx.heartbeat();
+    const t = window.setTimeout(() => setPhase((p) => (p === "gather" ? "choose" : p)), 2600);
+    return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const chargeMs = bolts <= 3 ? 2600 : bolts <= 6 ? 2200 : 1900;
+
+  const finishAll = (all: { label: string; score: number }[], m: TribMethod) => {
+    if (resolvedRef.current) return;
+    resolvedRef.current = true;
+    const score = Math.round(all.reduce((s, g) => s + g.score, 0) / Math.max(1, all.length));
+    const perfect = all.filter((g) => g.score >= 100).length;
+    props.onResolve(m, score, perfect);
+  };
+
+  const startBolt = (idx: number, m: TribMethod) => {
+    setBoltIdx(idx);
+    setBoltState("charge");
+    setLastGrade(null);
+    chargeStartRef.current = performance.now();
+    sfx.charge((fastRef.current ? 300 : chargeMs) / 1000);
+    // 沒點抵擋：天雷落下硬吃（必過，但這道只拿基礎分）
+    later(() => {
+      if (gradesRef.current.length > idx) return;
+      strike(idx, m, { label: isGate ? "硬闖過關" : "硬吃天雷", score: 15 });
+    }, chargeMs + 650);
+  };
+
+  const strike = (idx: number, m: TribMethod, grade: { label: string; score: number }) => {
+    if (gradesRef.current.length > idx) return;
+    const all = [...gradesRef.current, grade];
+    gradesRef.current = all;
+    setGrades(all);
+    setLastGrade(grade);
+    setBoltState("struck");
+    if (grade.score >= 100) { sfx.perfect(); vibrate([30, 40, 60]); }
+    else if (grade.score >= 70) { sfx.good(); vibrate(35); }
+    else { sfx.thunder(); vibrate(90); }
+    later(() => {
+      if (idx + 1 < bolts) startBolt(idx + 1, m);
+      else finishAll(all, m);
+    }, 1500);
+  };
+
+  const tapResist = () => {
+    if (!method || boltState !== "charge" || gradesRef.current.length > boltIdx) return;
+    const elapsed = performance.now() - chargeStartRef.current;
+    const diff = Math.abs(elapsed - (fastRef.current ? 300 : chargeMs));
+    const grade = diff <= 200 ? { label: "完美抵擋！", score: 100 }
+      : diff <= 500 ? { label: "穩健抵擋", score: 70 }
+      : elapsed < chargeMs ? { label: "出手太早", score: 40 }
+      : { label: "出手稍晚", score: 40 };
+    strike(boltIdx, method, grade);
+  };
+
+  const chooseMethod = (m: TribMethod) => {
+    sfx.click();
+    setMethod(m);
+    setPhase("strikes");
+    gradesRef.current = [];
+    setGrades([]);
+    later(() => startBolt(0, m), 900);
+  };
+
+  const skipStrikes = () => {
+    if (!method) return;
+    timersRef.current.forEach((t) => window.clearTimeout(t));
+    const rest = Array.from({ length: bolts - gradesRef.current.length },
+      () => ({ label: "穩健抵擋", score: 70 }));
+    const all = [...gradesRef.current, ...rest];
+    gradesRef.current = all;
+    setGrades(all);
+    finishAll(all, method);
+  };
 
   const bestArtifact = [...props.state.inventory]
     .filter((i) => isDurableType(i.type) && i.durability > 0)
@@ -1246,33 +1573,34 @@ function TribulationOverlay(props: {
   const labels = TRIB_METHOD_LABELS[kind] ?? { hard: "硬扛天雷", artifact: "祭法寶擋劫", pill: "嗑丹渡劫" };
   const toMajor = pending ? Math.floor(pending.toRealmIdx / LAYERS) : 1;
   const methods: { method: TribMethod; icon: string; reward: string }[] = [
-    { method: "hard", icon: "💪", reward: kind === "築基試煉"
+    { method: "hard", icon: "💪", reward: isGate
       ? `不用丹藥硬闖三關，天道築基根基最穩：永久戰力 +${6 + toMajor * 2}%・氣血上限 +${10 + toMajor * 5}，獎勵比丹藥築基更高`
       : `${boltName}淬體：永久戰力 +${6 + toMajor * 2}%・氣血上限 +${10 + toMajor * 5}，戰力漲最兇（獎勵隨兇險放大）` },
     { method: "artifact", icon: "🔮", reward: bestArtifact
       ? `祭「${displayName(bestArtifact)}」擋劫：耗耐久 2（剩 ${Math.max(1, bestArtifact.durability - 2)}/${bestArtifact.maxDurability}，不損毀）・雷紋強化等級 +${toMajor >= 6 ? 2 : 1}・永久戰力 +${2 + toMajor}%`
       : `無法寶可用：系統借護體虛影擋劫・靈石獎勵・永久戰力 +${2 + toMajor}%` },
-    { method: "pill", icon: "💊", reward: kind === "築基試煉"
+    { method: "pill", icon: "💊", reward: isGate
       ? `服「${bagPill?.name ?? "系統贈的築基丹"}」丹藥築基，穩妥過關：壽元 +${30 + toMajor * 20} 年・氣運 +${5 + toMajor * 2}・抽卡券 +1`
       : `嗑「${bagPill?.name ?? "系統贈的渡劫丹"}」：壽元 +${30 + toMajor * 20} 年・氣運 +${5 + toMajor * 2}・抽卡券 +1，活最久` },
   ];
+  const currentScore = grades.length
+    ? Math.round(grades.reduce((s, g) => s + g.score, 0) / grades.length) : null;
 
   return (
-    <div className="fixed inset-0 z-[60] overflow-y-auto bg-[rgba(2,3,8,0.94)] backdrop-blur-sm"
+    <div data-sfx-zone="custom" className="fixed inset-0 z-[60] overflow-y-auto bg-[rgba(2,3,8,0.94)] backdrop-blur-sm"
       role="dialog" aria-modal="true" aria-label={result ? `渡劫成功，突破至${result.targetRealm}` : `${kind}考驗`}>
-      {/* 雷雲 */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-44 overflow-hidden" aria-hidden>
         {[6, 26, 48, 70, 88].map((left, i) => (
           <div key={i} className="storm-cloud absolute -top-14 h-36 w-56 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(70,80,110,0.95),rgba(10,12,22,0)70%)]"
             style={{ left: `${left - 14}%`, animationDelay: `${i * 0.45}s` }} />
         ))}
       </div>
-      {phase === "strikes" && !result && kind !== "築基試煉" && (
+      {phase === "strikes" && boltState === "struck" && !result && !isGate && (
         <>
-          <div key={`flash-${strike}`} className="trib-flash pointer-events-none absolute inset-0"
+          <div key={`flash-${boltIdx}`} className="trib-flash pointer-events-none absolute inset-0"
             style={{ background: `radial-gradient(ellipse_at_top, ${cfg.color}66, transparent 60%)` }} aria-hidden />
           <div className="pointer-events-none absolute inset-x-0 top-16 flex justify-center" aria-hidden>
-            <svg key={`bolt-${strike}`} className="bolt-strike h-[46vh] w-24" viewBox="0 0 100 300"
+            <svg key={`bolt-${boltIdx}`} className="bolt-strike h-[46vh] w-24" viewBox="0 0 100 300"
               style={{ filter: `drop-shadow(0 0 18px ${cfg.color})` }}>
               <polygon points="58,0 30,120 48,120 22,300 78,105 56,105 84,0" fill={cfg.color} />
             </svg>
@@ -1283,72 +1611,79 @@ function TribulationOverlay(props: {
         <div className="gold-flash pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(255,215,94,0.5),transparent_65%)]" aria-hidden />
       )}
 
-      <div key={phase === "strikes" ? `shake-${strike}` : "still"}
-        className={`relative mx-auto flex min-h-full w-full max-w-md flex-col items-center justify-center px-5 py-10 pb-safe ${phase === "strikes" && !result ? "screen-shake" : ""}`}>
+      <div key={phase === "strikes" && boltState === "struck" ? `shake-${boltIdx}` : "still"}
+        className={`relative mx-auto flex min-h-full w-full max-w-md flex-col items-center justify-center [&>*]:shrink-0 px-5 pt-10 pb-safe-offset-28 ${phase === "strikes" && boltState === "struck" && !result ? "screen-shake" : ""}`}>
         {result ? (
           <>
             <p className="text-6xl" aria-hidden>{cfg.icon}</p>
-            <p className="font-display realm-pop mt-3 text-center text-4xl font-black leading-snug text-[#ffd75e] drop-shadow-[0_0_28px_rgba(255,200,60,0.85)]">
-              {result.kind === "築基試煉" ? "築基成功" : "渡劫成功"}・{result.targetRealm}
+            <p className="font-display realm-pop mt-3 whitespace-nowrap text-center text-5xl font-black leading-tight text-[#ffd75e] drop-shadow-[0_0_28px_rgba(255,200,60,0.85)]">
+              {result.kind === "築基試煉" ? "築基成功" : "渡劫成功"}
             </p>
-            <p className="mt-2 text-center text-sm text-[var(--dim)]">閉關{result.timeLabel}，以「{result.methodLabel}」通過{result.kind}——{result.dangerLabel}（現年 {result.age} 歲）</p>
+            <p className="font-display mt-1.5 whitespace-nowrap text-center text-2xl font-black tracking-[0.2em] text-[#ffe9a8]">
+              突破至{result.targetRealm}
+            </p>
+            <p className="mt-2 text-balance text-center text-sm text-[var(--dim)]">閉關{result.timeLabel}，以「{result.methodLabel}」通過{result.kind}——{result.dangerLabel}（現年 {result.age} 歲）</p>
+            <p className="mt-2 rounded-full bg-black/40 px-3 py-1 text-sm font-black text-[var(--jade)]">
+              🎯 {result.timingLabel}・抵擋 {result.timingScore} 分・完美 {result.perfectCount}/{result.bolts} 道
+            </p>
             <div className="power-surge mt-5 text-center" aria-label={`戰力從 ${formatPower(result.powerBefore)} 漲到 ${formatPower(result.powerAfter)}`}>
               <p className="text-xs tracking-[0.35em] text-[var(--dim)]">⚔️ 戰 力 跳 漲</p>
-              <p className="font-display mt-1 text-4xl font-black text-[#ffd75e]">
-                {formatPower(result.powerBefore)} → {formatPower(result.powerAfter)}
+              <p className="font-display mt-1 whitespace-nowrap text-[clamp(1.5rem,8.5vw,2.25rem)] font-black text-[#ffd75e]">
+                {formatPower(result.powerBefore)} →{" "}
+                <AnimatedNumber value={result.powerAfter} durationMs={1400}
+                  format={(v) => formatPower(Math.round(v))} />
               </p>
-              <p className="mt-1 text-lg font-black text-[var(--jade)]">+{formatPower(result.powerGain)}</p>
+              <p className="mt-1 text-lg font-black text-[var(--jade)]">
+                +<AnimatedNumber value={result.powerGain} durationMs={1400}
+                  format={(v) => formatPower(Math.round(v))} />
+              </p>
             </div>
             <ul className="mt-5 grid w-full gap-1.5" aria-label="渡劫獎勵清單">
               {result.rewards.map((r) => (
-                <li key={r} className="rounded-lg bg-[rgba(255,200,60,0.1)] px-3 py-2 text-center text-sm text-[#ffe9a8]">{r}</li>
+                <li key={r} className="text-balance rounded-lg bg-[rgba(255,200,60,0.1)] px-3 py-2 text-center text-sm text-[#ffe9a8]">{r}</li>
               ))}
             </ul>
-            <button type="button" onClick={props.onClose} aria-label="繼續修仙"
-              className="font-display mt-6 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.4)]">
+            <button type="button" onClick={() => { sfx.coin(); props.onClose(); }} aria-label="繼續修仙"
+              className="font-display mt-6 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.4)]">
               繼續修仙
             </button>
           </>
-        ) : pending && phase !== "choose" ? (
+        ) : pending && phase === "gather" ? (
           <>
             <p className={`${kind === "心魔劫" || kind === "天道注視" ? "eye-pulse" : ""} text-7xl`} aria-hidden>{cfg.icon}</p>
             <p className="font-display mt-4 text-center text-4xl font-black tracking-wide" style={{ color: cfg.color }}>
               {kind}將至
             </p>
             <p className="mt-2 text-center text-sm leading-relaxed text-[var(--dim)]">
-              {phase === "gather" ? dangerLabel
-                : kind === "築基試煉" ? `第${CN_NUM[strike - 1] ?? strike}關・${["靈力關", "肉身關", "神識關"][strike - 1] ?? "神識關"}`
-                : `第${CN_NUM[strike - 1] ?? strike}道${boltName}${strike >= bolts ? "・最兇一道" : ""}`}
+              {dangerLabel}
               <br />描述再兇險也一定突破，成功即踏入
               <span className="font-black text-[#ffd75e]">{pending.targetRealm}</span>
+              <br />先選渡法，再逐道抓準時機抵擋——抵擋越準，獎勵檔位越高。
+              <br /><span className="text-[var(--jade)]">☯ 下一集劇情背景預生成中，渡劫結束直接接上</span>
             </p>
-            <div className="mt-5 flex gap-1.5" aria-label={`天雷進度 ${strike}/${bolts}`}>
-              {Array.from({ length: bolts }, (_, i) => i + 1).map((n) => (
-                <span key={n} className={`h-2.5 w-7 rounded-full ${strike >= n ? "" : "bg-black/60"}`}
-                  style={strike >= n ? { backgroundColor: cfg.color, boxShadow: `0 0 12px ${cfg.color}` } : undefined} />
-              ))}
-            </div>
-            <button type="button" aria-label="跳過雷劫動畫"
-              onClick={() => { skippedRef.current = true; setStrike(bolts); setPhase("choose"); }}
+            <button type="button" aria-label="跳過雷雲匯聚，直接選渡法"
+              onClick={() => setPhase("choose")}
               className="mt-10 rounded-full border px-5 py-2 text-sm" style={{ borderColor: cfg.color, color: cfg.color }}>
-              跳過動畫
+              跳過匯聚，選渡法
             </button>
           </>
-        ) : pending ? (
+        ) : pending && phase === "choose" ? (
           <>
             <p className="text-5xl" aria-hidden>{cfg.icon}</p>
-            <p className="font-display mt-3 text-center text-3xl font-black" style={{ color: cfg.color }}>
-              {kind}已至
+            <p className="font-display mt-3 whitespace-nowrap text-center text-[clamp(1.35rem,7vw,1.875rem)] font-black" style={{ color: cfg.color }}>
+              {kind}已至，先選渡法
             </p>
             <p className="mt-2 text-center text-sm leading-relaxed text-[var(--dim)]">
-              {dangerLabel}，{kind === "築基試煉" ? "三關已闖完，選築基方式" : `${bolts} 道${boltName}已劈完，選渡劫方式`}——<span className="font-bold text-[var(--jade)]">一定突破，差別只在獎勵</span>。
+              {dangerLabel}。選好渡法後，{isGate ? "三關逐關" : `${bolts} 道${boltName}逐道`}落下——
+              <span className="font-bold text-[var(--jade)]">光圈收攏到定位的瞬間點「抵擋」</span>，
+              完美抵擋越多，結算加碼越大。<span className="font-bold text-[var(--jade)]">一定突破，差別只在獎勵</span>。
               <br />成功即突破至<span className="font-black text-[#ffd75e]">{pending.targetRealm}</span>
               {pending.overflow > 0 ? `・溢出修為 ${pending.overflow} 渡後入帳` : ""}
             </p>
             <div className="mt-5 grid w-full gap-2.5">
               {methods.map((m) => (
                 <button key={m.method} type="button" disabled={props.resolving}
-                  onClick={() => props.onResolve(m.method)}
+                  onClick={() => chooseMethod(m.method)}
                   aria-label={`渡劫方式：${labels[m.method]}`}
                   className="rounded-2xl border bg-[var(--surface)] p-4 text-left disabled:opacity-50"
                   style={{ borderColor: `${cfg.color}88` }}>
@@ -1358,6 +1693,75 @@ function TribulationOverlay(props: {
                   <span className="mt-1 block text-xs leading-relaxed text-[var(--dim)]">{m.reward}</span>
                 </button>
               ))}
+            </div>
+            <p className="mt-3 text-center text-[11px] text-[var(--dim)]">
+              🎯 抵擋評分：完美 100・穩健 70・太早/太晚 40・硬吃 15；平均 85+ 完美渡劫加碼，60+ 穩健加碼
+            </p>
+          </>
+        ) : pending ? (
+          <>
+            <p className="text-5xl" aria-hidden>{cfg.icon}</p>
+            <p className="font-display mt-2 whitespace-nowrap text-center text-[clamp(1.35rem,7.5vw,1.875rem)] font-black" style={{ color: cfg.color }}>
+              {isGate
+                ? `第${CN_NUM[boltIdx] ?? boltIdx + 1}關・${["靈力關", "肉身關", "神識關"][boltIdx] ?? "神識關"}`
+                : `第${CN_NUM[boltIdx] ?? boltIdx + 1}道${boltName}${boltIdx + 1 >= bolts ? "・最兇一道" : ""}`}
+            </p>
+            <p className="mt-1 text-center text-sm text-[var(--dim)]">
+              以「{method ? labels[method] : ""}」迎劫
+              {currentScore !== null && <>・目前抵擋 <span className="font-black text-[var(--jade)]">{currentScore} 分</span></>}
+            </p>
+            <div className="mt-4 flex gap-1.5" aria-label={`天雷進度 ${grades.length}/${bolts}`}>
+              {Array.from({ length: bolts }, (_, i) => i).map((n) => {
+                const g = grades[n];
+                return (
+                  <span key={n} className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-black"
+                    style={g
+                      ? { backgroundColor: g.score >= 100 ? "#ffd75e" : g.score >= 70 ? cfg.color : "rgba(255,255,255,0.18)", color: "#111" }
+                      : { backgroundColor: "rgba(0,0,0,0.6)", color: "var(--dim)" }}>
+                    {g ? (g.score >= 100 ? "完" : g.score >= 70 ? "穩" : g.score >= 40 ? "偏" : "吃") : n + 1}
+                  </span>
+                );
+              })}
+            </div>
+
+            {/* 時機光圈：外圈收攏與內圈重合的瞬間點抵擋 */}
+            <div className="relative mt-6 flex h-44 w-44 items-center justify-center" aria-hidden>
+              <div className="absolute h-24 w-24 rounded-full border-2 border-dashed" style={{ borderColor: cfg.color }} />
+              {boltState === "charge" && (
+                <div key={`ring-${boltIdx}-${fast ? "f" : "n"}`} className="timing-ring absolute h-24 w-24 rounded-full border-4"
+                  style={{
+                    borderColor: cfg.color,
+                    boxShadow: `0 0 24px ${cfg.color}`,
+                    animationDuration: `${fast ? 300 : chargeMs}ms`,
+                  }} />
+              )}
+              <span className="text-6xl">{boltState === "struck" ? (lastGrade && lastGrade.score >= 70 ? "🛡️" : cfg.icon) : cfg.icon}</span>
+            </div>
+            <p className="min-h-7 text-center text-lg font-black" style={{ color: cfg.color }} role="status">
+              {boltState === "charge"
+                ? (isGate ? "關卡威壓匯聚中…光圈重合瞬間點抵擋！" : `${boltName}蓄勢中…光圈重合瞬間點抵擋！`)
+                : lastGrade ? `${lastGrade.label}（${lastGrade.score} 分）` : ""}
+            </p>
+            <button type="button" onClick={tapResist}
+              disabled={boltState !== "charge" || props.resolving}
+              aria-label={isGate ? "抵擋這一關" : "抵擋這一道天雷"}
+              className="font-display mt-3 w-full rounded-2xl py-5 text-2xl font-black leading-normal tracking-[0.3em] text-black disabled:opacity-40"
+              style={{ backgroundColor: cfg.color, boxShadow: `0 0 32px ${cfg.color}88` }}>
+              🛡️ 抵 擋
+            </button>
+            <div className="mt-3 flex w-full items-center justify-between gap-2">
+              <button type="button" aria-label={fast ? "恢復正常演出速度" : "加速演出"}
+                aria-pressed={fast}
+                onClick={() => { fastRef.current = !fast; setFast(!fast); }}
+                className="rounded-full border border-[var(--border)] px-4 py-2 text-xs text-[var(--dim)]">
+                {fast ? "⏩ 加速中（點恢復）" : "⏩ 加速演出"}
+              </button>
+              <button type="button" aria-label="跳過抵擋演出，直接結算"
+                onClick={skipStrikes} disabled={props.resolving}
+                className="rounded-full border px-4 py-2 text-xs disabled:opacity-40"
+                style={{ borderColor: cfg.color, color: cfg.color }}>
+                跳過演出（剩餘算穩健）
+              </button>
             </div>
             {props.resolving && <p className="mt-4 text-sm text-[var(--dim)]">⚡ 天雷結算中…</p>}
           </>
@@ -1375,12 +1779,12 @@ const WAIT_TIPS = [
   "【系統】築基不扛雷（築基丹/三關試煉，天道築基獎勵更高）；金丹起雷劫，元嬰起雷劫＋心魔雙考，怎麼渡都贏。",
   "【系統】任務完成自動結算領獎，不用手動領；打臉任務獎勵最肥。",
   "【系統】騷操作必掉機緣，腦洞也是戰力。",
-  "【系統】法寶功法靈寵有耐久與等級：重複抽到不堆疊，直接升等補耐久；靈根抽到自動融合。",
+  "【系統】法寶功法靈寵有耐久與等級：重複抽到不堆疊，直接升等補耐久；耐久歸零只是損壞待修、永不消失（+10 滿級也一樣），背包花靈石修回滿、費用隨品級。靈根抽到自動融合。",
   "【系統】戰力看品級：基礎戰力每高一品 x4，成長遞減封頂 +10——寶品滿級 217，仙品 +0 就 320，神品 +0 高達 1280，低品級疊再多也壓不過高品級。",
   "【系統】時間會流逝：打臉數日、閉關秘境數月、渡劫數年，境界越高單集跨度越長，不會化神還十六歲。",
   "【系統】聲望高了，宗門團寵與拍賣撿漏都會找上門。",
   "【系統】戰力隨境界指數膨脹：煉氣百級，渡劫京級，後期戰天戰地戰空氣。",
-  "【系統】小突破一集可連破 1-3 層看機緣；跨大境界過考驗，雷越劈越兇（青雷→紫雷→金雷→滅世黑雷），但一定突破。",
+  "【系統】煉氣期一集可連破 1-3 層；築基後一階一階穩步升，每集只升一層——拍賣奪寶、賭石大漲、渡劫抵擋九十分以上、因果造化、宿敵大打臉頓悟等機緣降臨時，才能連破跳階。跨大境界過考驗，雷越劈越兇（青雷→紫雷→金雷→滅世黑雷），但一定突破。",
 ];
 
 function WaitingOverlay(props: {
@@ -1511,7 +1915,7 @@ function PrologueScreen(props: {
           </p>
           <p className="mt-1 text-sm leading-relaxed text-[var(--text)]">
             {state.rival.relation}，口頭禪「{state.rival.catchphrase}」。
-            第一章她/他就會來羞辱你——之後隔三差五帶外援回來刷臉，每次都被打臉，
+            第一章她/他就會來羞辱你——之後每隔一兩集就帶著更強的靠山回來刷臉，每次都被打臉，
             只能望著你的背影望塵莫及。
           </p>
           <p className="mt-1.5 text-sm leading-relaxed">
@@ -1525,7 +1929,7 @@ function PrologueScreen(props: {
         type="button"
         disabled={!ready}
         onClick={props.onContinue}
-        className="font-display mt-6 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.35)] disabled:opacity-60"
+        className="font-display mt-6 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.35)] disabled:opacity-60"
         aria-label={ready ? "繼續，進入第一章系統覺醒" : "第一章生成中"}
       >
         {ready
@@ -1545,14 +1949,8 @@ function PrologueScreen(props: {
           重新生成第一章
         </button>
       )}
-      <p className="mt-3 text-center text-xs leading-relaxed text-[var(--dim)]" aria-label="開局量測">
-        {props.prologueShownMs !== null && `背景故事 ${(props.prologueShownMs / 1000).toFixed(1)} 秒顯示`}
-        {ready && Math.max(props.openingReadyMs ?? 0, state.openingGenMs) > 0
-          ? `・第一章生成 ${(Math.max(props.openingReadyMs ?? 0, state.openingGenMs) / 1000).toFixed(1)} 秒`
-          : "・第一章背景生成中（約 30–45 秒），先讀序章"}
-        {ready && (props.prefetchStatus === "ready"
-          ? "・第二集也已備好 ✓"
-          : props.prefetchStatus === "generating" ? "・第二集背景預生成中…" : "")}
+      <p className="mt-3 text-center text-xs leading-relaxed text-[var(--dim)]">
+        {ready ? "第一章已備好，讀完序章即可進入劇情" : "第一章背景生成中，先讀序章"}
       </p>
       <div className="mt-4 text-center">
         <button type="button" disabled={props.abandoning} onClick={props.onAbandon}
@@ -1598,7 +1996,6 @@ function StartScreen(props: {
         <h1 className="font-display mt-2 text-3xl font-black tracking-wide">修仙系統模擬器</h1>
         <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
           廢柴開局、系統覺醒、抽卡打臉、一路飛升。<br />怎麼選都爽，差別只在爽法。<br />
-          <span className="text-[var(--jade)]">收斂預生成：下一集背景先備好，推進零等待。</span>
         </p>
         {props.inherited && (
           <p className="mx-auto mt-3 w-fit rounded-full border border-[rgba(232,182,76,0.6)] bg-[rgba(232,182,76,0.1)] px-3 py-1 text-xs text-[#ffd75e]">
@@ -1689,11 +2086,11 @@ function StartScreen(props: {
         <button
           type="button" disabled={props.starting || !name.trim()}
           onClick={() => props.onStart(name.trim(), origin, systemType)}
-          className="font-display mt-3 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.35)] disabled:opacity-50"
+          className="font-display mt-3 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.35)] disabled:opacity-50"
         >
           {props.starting ? "系統覺醒中…" : "⚡ 開始修仙，系統覺醒"}
         </button>
-        <p className="mt-3 text-center text-xs text-[var(--dim)]">煉氣一層 → 九大境界八十一層 → 渡劫飛升<br />舞台：山村 → 宗門 → 郡城 → 州府 → 上界 → 仙界 → 諸天 → 戰天道、戰虛空</p>
+        <p className="mt-3 text-center text-xs text-[var(--dim)]">煉氣一層 → 渡劫飛升 → 仙界篇（真仙→金仙→太乙→大羅→準聖→聖人→天道）無盡延續<br />舞台：山村 → 宗門 → 上界 → 仙界 → 諸天 → 戰天道、戰虛空</p>
       </section>
     </main>
   );
@@ -1701,13 +2098,11 @@ function StartScreen(props: {
 
 // ---------- 狀態面板 ----------
 // ---------- 小丑宿敵卡 ----------
-function RivalCard({ state, full }: { state: GameState; full?: boolean }) {
+function RivalCard({ state }: { state: GameState }) {
   const r = state.rival;
   if (!r && !state.pastRivals.length) return null;
   const gap = r ? state.realmIdx - r.realmIdx : 0;
-  const gapText = !r ? "" : gap > 0
-    ? `落後你 ${gap} 層${gap >= 9 ? `（約 ${Math.floor(gap / 9)} 個大境界）` : ""}`
-    : gap < 0 ? `暫時領先你 ${-gap} 層` : "與你同層";
+  const gapText = !r ? "" : gap >= 9 ? "已被你遠遠甩開" : gap > 0 ? "已被你甩在身後" : "還敢跟你叫囂";
   return (
     <section className="mt-3 rounded-xl border border-[rgba(224,74,58,0.45)] bg-[rgba(224,74,58,0.07)] px-3.5 py-3" aria-label="宿敵卡">
       <p className="flex flex-wrap items-baseline gap-x-2">
@@ -1724,15 +2119,10 @@ function RivalCard({ state, full }: { state: GameState; full?: boolean }) {
             <span className="rounded-full bg-[rgba(224,74,58,0.18)] px-2 py-0.5 font-bold text-[#ff9a8a]">👋 被打臉 {r.faceSlaps} 次</span>
             <span className="rounded-full bg-black/35 px-2 py-0.5 text-[var(--dim)]">心態：{r.mood}</span>
             <span className="rounded-full bg-black/35 px-2 py-0.5 text-[var(--dim)]">
-              {r.faceSlaps === 0
-                ? (r.nextReturnTurn <= state.turn + 1 ? "下集正式登場羞辱你" : `約第 ${r.nextReturnTurn} 集登場羞辱你`)
-                : `下次約第 ${r.nextReturnTurn} 集帶靠山「${r.nextAid}」回來`}
+              {r.faceSlaps === 0 ? "即將登場羞辱你" : `還會帶靠山「${r.nextAid}」回來送臉`}
             </span>
-            {full && r.lastReturnTurn > 0 && (
-              <span className="rounded-full bg-black/35 px-2 py-0.5 text-[var(--dim)]">上次刷臉：第 {r.lastReturnTurn} 集</span>
-            )}
           </div>
-          <div className="mt-2" aria-label={`與宿敵境界差距 ${gap} 層`}>
+          <div className="mt-2" aria-label="與宿敵境界差距">
             <div className="flex items-center gap-2 text-[10px] text-[var(--dim)]">
               <span className="w-14 shrink-0">{r.name} {realmName(r.realmIdx)}</span>
               <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/60">
@@ -1762,10 +2152,16 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
   return (
     <section className="sys-frame rounded-2xl p-4" aria-label="角色狀態">
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <p className="font-display break-words text-xl font-black leading-snug">
             {state.name}
-            <span className="mt-0.5 block text-xs font-normal text-[var(--dim)]">{state.origin}</span>
+            <span className="mt-0.5 flex flex-wrap gap-x-1.5 gap-y-0.5 text-xs font-normal leading-relaxed text-[var(--dim)]">
+              <span className="whitespace-nowrap">{state.identityTitle || state.origin}</span>
+              {state.turn > 3 && state.identityTitle && state.identityTitle !== state.origin
+                ? <span className="whitespace-nowrap opacity-70">・出身{state.origin}</span> : null}
+              {state.identityPrevTitle && state.turn + 1 - state.identityChangedTurn <= 2 && state.turn > 3
+                ? <span className="whitespace-nowrap text-[#ffe9a8]">・情報未傳開，對手還認舊身份</span> : null}
+            </span>
           </p>
           <p className="mt-0.5 text-xs text-[var(--accent)]">
             【{state.systemType}】{state.inheritedTalent ? `・${state.inheritedTalent}` : ""}
@@ -1792,8 +2188,8 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
             )}
           </p>
         </div>
-        <div className="shrink-0 text-right">
-          <p className="text-xs text-[var(--dim)]">
+        <div className="max-w-[42%] shrink-0 text-right">
+          <p className="text-xs leading-relaxed text-[var(--dim)]">
             第 {state.turn} 集・{state.age} 歲
             {state.lastDelta?.timeLabel ? <span className="text-[var(--jade)]">（本集歲月 +{state.lastDelta.timeLabel}）</span> : null}
           </p>
@@ -1826,14 +2222,14 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
             ・對手：{state.route === "未定" && !state.sect && majorOf(state.realmIdx) === 0 ? "村霸、地主與退婚家" : state.route === "魔修" ? "正派追殺者與魔道同門" : ENEMY_TIER[majorOf(state.realmIdx)]}
           </p>
         </div>
-        <div className="relative shrink-0 text-right" aria-label={`戰力 ${formatPower(powerOf(state))}`}>
+        <div className="shrink-0 text-right" aria-label={`戰力 ${formatPower(powerOf(state))}`}>
           <p className="text-[11px] tracking-widest text-[var(--dim)]">⚔️ 戰力</p>
           <p className="font-display text-3xl font-black leading-tight text-[#ffd75e] drop-shadow-[0_0_16px_rgba(255,200,60,0.55)]">
             {formatPower(powerOf(state))}
           </p>
           {state.lastDelta && state.lastDelta.powerGain > 0 && state.status === "playing" && (
             <span key={`${state.turn}-${state.lastDelta.powerGain}`}
-              className="power-float pointer-events-none absolute right-0 top-full whitespace-nowrap text-sm font-black text-[var(--jade)]">
+              className="power-float block whitespace-nowrap text-sm font-black leading-tight text-[var(--jade)]">
               +{formatPower(state.lastDelta.powerGain)}
             </span>
           )}
@@ -1849,6 +2245,25 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
             : "靈根已圓滿，常駐生效"}
         </span>
       </p>
+      {state.protoCollection.length > 0 && (() => {
+        const t = passiveTotalsClient(state);
+        const parts = [
+          ...(t.power > 0 ? [`戰力 +${fmtPct(t.power)}`] : []),
+          ...(t.cult > 0 ? [`修為 +${fmtPct(t.cult)}`] : []),
+          ...(t.stones > 0 ? [`靈石 +${fmtPct(t.stones)}`] : []),
+          ...(t.rep > 0 ? [`聲望 +${fmtPct(t.rep)}`] : []),
+          ...(t.pity > 0 ? [`保底 -${t.pity}抽`] : []),
+        ];
+        return (
+          <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+            aria-label={`專屬被動 ${state.protoCollection.length} 件：${parts.join("、")}`}>
+            <span className="rounded-full bg-[rgba(255,200,60,0.14)] px-2 py-0.5 font-bold text-[#ffd75e]">
+              ✦ 被動寶物 {state.protoCollection.length} 件
+            </span>
+            <span className="text-[var(--dim)]">{parts.join("・")}・永久生效</span>
+          </p>
+        );
+      })()}
       <div className="mt-2" aria-label={`修為進度 ${state.cultivation}/${CULT_THRESHOLD}`}>
         <div className="h-3 overflow-hidden rounded-full border border-[rgba(232,182,76,0.4)] bg-black/60">
           <div
@@ -1862,7 +2277,7 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
           <span>
             {state.pendingTribulation
               ? `⚡ 修為已滿・${state.pendingTribulation.kind}待渡，成功突破至${state.pendingTribulation.targetRealm}`
-              : (state.realmIdx + 1) % LAYERS === 0 || state.realmIdx + 1 >= REALMS.length * LAYERS
+              : (state.realmIdx + 1) % LAYERS === 0
                 ? state.realmIdx + 1 === LAYERS
                   ? `距築基試煉還差 ${CULT_THRESHOLD - state.cultivation} 修為（滿格觸發築基三關，不扛雷）`
                   : `距雷劫還差 ${CULT_THRESHOLD - state.cultivation} 修為（滿格觸發跨大境界考驗）`
@@ -1871,8 +2286,8 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
           <span>修為 {state.cultivation}/{CULT_THRESHOLD}</span>
         </p>
         {state.cultivationPool > 0 && (
-          <p className="mt-1 rounded-lg bg-[rgba(63,216,199,0.1)] px-2 py-1 text-xs text-[var(--jade)]" aria-label={`修為池 ${state.cultivationPool}`}>
-            🏺 修為池 {state.cultivationPool}：丹藥修為先入池，推進劇情結算時釋放（每集最多破 3 層，跨大境界先過考驗），戰前準備嗑丹不直接跳境
+          <p className="mt-1 rounded-lg bg-[rgba(63,216,199,0.1)] px-2 py-1 text-xs text-[var(--jade)]" aria-label="丹藥修為已積蓄">
+            🏺 丹藥修為已積蓄，推進劇情時化作突破
           </p>
         )}
       </div>
@@ -1911,24 +2326,6 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
 }
 
 // ---------- 劇情 ----------
-// 附加條件長字串只抽名稱顯示，完整效果收進摺疊，避免大膠囊擁擠
-function prepNames(text: string): string[] {
-  const body = text.replace(/^附加條件：/, "");
-  const segs: string[] = [];
-  let depth = 0; let cur = "";
-  for (const ch of body) {
-    if (ch === "（" || ch === "「") depth += 1;
-    if (ch === "）" || ch === "」") depth = Math.max(0, depth - 1);
-    if (ch === "、" && depth === 0) { segs.push(cur); cur = ""; } else cur += ch;
-  }
-  if (cur.trim()) segs.push(cur);
-  return segs.map((seg) => {
-    const drawn = seg.match(/新抽到的「([^」]+)」/);
-    if (drawn?.[1]) return `${drawn[1]}（新抽）`;
-    return (seg.split("（")[0] ?? seg).trim();
-  }).filter(Boolean);
-}
-
 function DeltaChips({ state }: { state: GameState }) {
   const d = state.lastDelta;
   if (!d) return null;
@@ -1984,20 +2381,6 @@ function DeltaChips({ state }: { state: GameState }) {
             ))}
           </ul>
         )}
-        {prep.map((r) => (
-          <div key={r} className="mt-2 rounded-xl border border-[rgba(63,216,199,0.35)] bg-[rgba(63,216,199,0.06)] px-3 py-2.5">
-            <p className="text-[11px] font-bold text-[var(--jade)]">📋 附加條件已兌現</p>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {prepNames(r).map((n) => (
-                <span key={n} className="rounded-md bg-black/35 px-2 py-1 text-xs font-medium text-[#c9f5ee]">{n}</span>
-              ))}
-            </div>
-            <details className="mt-1.5">
-              <summary className="cursor-pointer text-[11px] text-[var(--dim)]">看完整效果</summary>
-              <p className="mt-1 break-words text-xs leading-relaxed text-[var(--dim)]">{r}</p>
-            </details>
-          </div>
-        ))}
       </div>
     </div>
   );
@@ -2086,23 +2469,6 @@ function StoryTab(props: { state: GameState; choosing: boolean; lastElapsed: num
         {paper
           ? <div className="mt-4 rounded-xl bg-[#241a0e] px-3 pb-3"><DeltaChips state={state} /></div>
           : <DeltaChips state={state} />}
-        <div className="mt-3 rounded-xl border border-[rgba(63,216,199,0.35)] bg-[rgba(63,216,199,0.06)] px-3 py-2 text-[11px] leading-relaxed text-[var(--dim)]"
-          aria-label="預生成量測">
-          <span className="font-black text-[var(--jade)]">收斂預生成</span>
-          {(() => {
-            const waitMs = props.lastElapsed ?? (state.lastWaitMs > 0 ? state.lastWaitMs : null);
-            const total = state.pregenHits + state.pregenMisses;
-            const parts: string[] = [];
-            if (waitMs !== null) {
-              parts.push(`本集等待 ${(waitMs / 1000).toFixed(1)} 秒${state.lastPregenHit === true ? "（預生成命中）" : state.lastPregenHit === false ? "（即時生成）" : ""}`);
-            }
-            if (total > 0) parts.push(`預生成命中 ${state.pregenHits}/${total}（${Math.round((state.pregenHits / total) * 100)}%）`);
-            if (state.waitHistoryMs.length >= 3) parts.push(`等待中位數 ${(medianMs(state.waitHistoryMs) / 1000).toFixed(1)} 秒`);
-            if (state.pregenGenHistoryMs.length >= 3) parts.push(`背景生成中位數 ${(medianMs(state.pregenGenHistoryMs) / 1000).toFixed(1)} 秒`);
-            parts.push(props.prefetchStatus === "ready" ? "下一集已備好 ✓" : props.prefetchStatus === "generating" ? "下一集背景推演中…" : "下一集待推演");
-            return <span>・{parts.join("・")}</span>;
-          })()}
-        </div>
       </article>
 
       <p className="font-display mt-5 text-center text-sm tracking-[0.3em] text-[var(--dim)]">— 下 一 集 ， 你 選 —</p>
@@ -2163,6 +2529,7 @@ function ShopList(props: { state: GameState; shop: ShopItem[]; onBuy: (id: strin
 function PrepScreen(props: {
   state: GameState; shop: ShopItem[];
   option: GameState["options"][number] | undefined;
+  storyDeferred: Record<StoryEventKind, number>;
   prepItemIds: string[]; prepDrawnNames: string[]; onToggleItem: (id: string) => void;
   prepDrawLog: Item[]; drawing: boolean; onDraw: (count: 1 | 10 | "all", payWith: "stones" | "tickets") => void;
   onBuy: (id: string) => void; buying: boolean;
@@ -2199,6 +2566,12 @@ function PrepScreen(props: {
           </p>
         )}
         <p className="mt-1 text-xs text-[var(--dim)]">抽獎、購物、用道具都會變成本集附加條件，劇情必須兌現效果。💎 {state.spiritStones}・🎟 {state.tickets}</p>
+        {storyEventPreview(state, props.storyDeferred) && (
+          <p className="notice-in mt-2 rounded-lg border border-[rgba(255,200,60,0.6)] bg-[rgba(255,190,40,0.12)] px-3 py-2 text-xs font-bold text-[#ffe9a8]"
+            aria-label="本次推進機緣預告">
+            {storyEventPreview(state, props.storyDeferred)}（先抽卡存錢再推進，別把靈石抽光）
+          </p>
+        )}
         <div className="mt-3 grid grid-cols-2 gap-2.5">
           <button type="button" disabled={props.advancing} onClick={() => props.onAdvance(true)}
             className="rounded-xl border border-[var(--border)] py-3 text-sm text-[var(--dim)] disabled:opacity-50">
@@ -2233,7 +2606,7 @@ function PrepScreen(props: {
                 aria-label={`靈石10抽，花費 ${tenCost} 靈石`}
                 className="font-display rounded-xl bg-[var(--accent)] px-2 py-2.5 font-black leading-tight text-[var(--on-accent)] shadow-[0_0_20px_rgba(232,182,76,0.3)] disabled:opacity-40">
                 靈石10抽
-                <span className="block text-xs font-bold opacity-80">💎 {tenCost}</span>
+                <span className="mt-0.5 block text-xs font-bold leading-normal opacity-80">💎 {tenCost}</span>
               </button>
               <button type="button" disabled={props.drawing}
                 onClick={() => props.onDraw("all", "stones")}
@@ -2258,7 +2631,7 @@ function PrepScreen(props: {
                 aria-label="抽卡券10抽，花費 9 張抽卡券"
                 className="font-display rounded-xl border border-[rgba(232,182,76,0.6)] px-2 py-2.5 font-black leading-tight text-[var(--accent)] disabled:opacity-40">
                 抽卡券10抽
-                <span className="block text-xs font-bold opacity-80">🎟 9</span>
+                <span className="mt-0.5 block text-xs font-bold leading-normal opacity-80">🎟 9</span>
               </button>
               <button type="button" disabled={props.drawing}
                 onClick={() => props.onDraw("all", "tickets")}
@@ -2299,7 +2672,7 @@ function PrepScreen(props: {
 
       <div className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <p className="font-display font-black">🎒 ③ 使用道具（最多 3 件，已選 {props.prepItemIds.length}）</p>
-        <p className="mt-0.5 text-xs text-[var(--dim)]">符籙消耗一張；法寶/功法/靈寵祭出扣 1 點耐久，歸零損毀（背包可修復）。丹藥已自動服用、靈根已自動融合常駐生效，都不用在這裡選。共 {state.inventory.length} 件，先顯示最有用的 {visiblePrepItems.length} 件。</p>
+        <p className="mt-0.5 text-xs text-[var(--dim)]">符籙消耗一張；法寶/功法/靈寵祭出扣 1 點耐久，歸零損壞待修、不會消失（背包花靈石修回滿）。丹藥已自動服用、靈根已自動融合常駐生效，都不用在這裡選。共 {state.inventory.length} 件，先顯示最有用的 {visiblePrepItems.length} 件。</p>
         {state.inventory.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--dim)]">背包是空的，先抽卡或逛商城。</p>
         ) : (
@@ -2307,14 +2680,15 @@ function PrepScreen(props: {
             {visiblePrepItems.map((item) => {
               const selected = props.prepItemIds.includes(item.id);
               const consumable = item.type === "丹藥" || item.type === "符籙" || item.type === "消耗品";
+              const broken = isBroken(item);
               return (
-                <button key={item.id} type="button" aria-pressed={selected}
-                  aria-label={`${selected ? "取消使用" : "使用"}${item.name}`}
+                <button key={item.id} type="button" aria-pressed={selected} disabled={broken}
+                  aria-label={broken ? `${item.name}損壞待修，無法祭出，先去背包修復` : `${selected ? "取消使用" : "使用"}${item.name}`}
                   onClick={() => props.onToggleItem(item.id)}
-                  className={`rounded-xl border p-3 text-left ${selected ? "border-[var(--jade)] bg-[rgba(63,216,199,0.1)]" : "border-[var(--border)] bg-black/25"}`}>
+                  className={`rounded-xl border p-3 text-left ${broken ? "border-[rgba(224,74,58,0.55)] bg-[rgba(224,74,58,0.08)] opacity-75" : selected ? "border-[var(--jade)] bg-[rgba(63,216,199,0.1)]" : "border-[var(--border)] bg-black/25"}`}>
                   <span className="flex items-center justify-between gap-2">
                     <span className="font-display font-bold">{selected ? "✅ " : ""}{displayName(item)}{!isDurableType(item.type) && item.type !== "體質" && item.count > 1 ? ` x${item.count}` : ""}</span>
-                    <span className="shrink-0 text-[11px] text-[var(--dim)]">{item.rarity}・{item.type}{isUniqueItem(item) ? "・唯一" : ""}・{consumable ? "消耗" : `祭出扣耐久・戰力 ${effPower(item)}`}</span>
+                    <span className="shrink-0 text-[11px] text-[var(--dim)]">{item.rarity}・{item.type}{isUniqueItem(item) ? "・唯一" : ""}・{broken ? "🔧 損壞待修・先去背包修復" : consumable ? "消耗" : `祭出扣耐久・戰力 ${effPower(item)}`}</span>
                   </span>
                   <span className="mt-1 block text-xs text-[var(--dim)]">{item.desc}</span>
                   <DurabilityBar item={item} />
@@ -2350,7 +2724,7 @@ function PrepScreen(props: {
       <div className="pointer-events-none fixed inset-x-0 bottom-safe-offset-20 z-40">
         <div className="mx-auto w-full max-w-2xl px-4">
           <button type="button" disabled={props.advancing} onClick={() => props.onAdvance(false)}
-            className="font-display pointer-events-auto w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.4)] disabled:opacity-50">
+            className="font-display pointer-events-auto w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.4)] disabled:opacity-50">
             {props.advancing ? "推演中…" : "⚡ 推進劇情"}
           </button>
         </div>
@@ -2401,7 +2775,7 @@ function DrawResultModal(props: { drawn: Item[]; copied: boolean; notices: strin
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center"
       role="dialog" aria-modal="true" aria-label="抽獎結果" onClick={props.onClose}>
-      <div className="sys-frame notice-in max-h-[86vh] w-full max-w-md overflow-y-auto rounded-t-3xl p-4 pb-safe sm:rounded-3xl"
+      <div className="sys-frame notice-in max-h-[86vh] w-full max-w-md overflow-y-auto rounded-t-3xl p-4 pb-safe-offset-24 sm:rounded-3xl sm:pb-4"
         onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-3">
           <p className="font-display text-lg font-black text-[var(--accent)]">{title}</p>
@@ -2437,7 +2811,7 @@ function DrawResultModal(props: { drawn: Item[]; copied: boolean; notices: strin
                 {summary.payWith === "stones"
                   ? `・回收 💎 ${summary.netStones + summary.cost}・淨消耗 💎 ${-summary.netStones}`
                   : `・回收 💎 ${summary.netStones} 靈石${summary.netTickets + summary.cost > 0 ? `・🎟 +${summary.netTickets + summary.cost}` : ""}`}
-                {summary.poolGain > 0 ? `・修為池 +${summary.poolGain}` : ""}
+                {summary.poolGain > 0 ? `・修為蓄勢 +${summary.poolGain}` : ""}
                 {summary.powerGain > 0 ? `・戰力 +${formatPower(summary.powerGain)}` : ""}
               </p>
             )}
@@ -2570,7 +2944,8 @@ function BagTab(props: {
       sort === "name" ? a.name.localeCompare(b.name, "zh-Hant") :
       rank(a.rarity) - rank(b.rarity) || effPower(b) - effPower(a));
   const power = state.inventory.reduce((s, i) =>
-    s + (isDurableType(i.type) || i.type === "體質" ? effPower(i) : 0), 0);
+    s + ((isDurableType(i.type) && !isBroken(i)) || i.type === "體質" ? effPower(i) : 0), 0);
+  const brokenCount = state.inventory.filter(isBroken).length;
   const scale = 1 + majorOf(state.realmIdx);
   const pillCount = state.inventory.filter((i) => i.type === "丹藥" || i.type === "消耗品").reduce((s, i) => s + i.count, 0);
   const softCap = 60;
@@ -2602,6 +2977,12 @@ function BagTab(props: {
             : `建議上限 ${softCap} 件，超過不卡死；唯一道具不重複、重複寶物轉成長等級、靈根自動融合、凡品自動分解、丹藥自動服用`}
         </p>
       </div>
+
+      {brokenCount > 0 && (
+        <p className="notice-in mt-3 rounded-xl border border-[rgba(224,74,58,0.6)] bg-[rgba(224,74,58,0.1)] px-3.5 py-2.5 text-sm font-bold text-[#ffb3a3]" aria-label="損壞待修提醒">
+          🔧 有 {brokenCount} 件裝備損壞待修（耐久歸零不會消失、等級保留）——在下方卡片花靈石修復回滿，戰力立刻恢復生效。
+        </p>
+      )}
 
       <div className="jade-frame mt-3 rounded-2xl bg-[rgba(63,216,199,0.06)] p-3.5" aria-label="靈根狀態">
         <p className="font-display font-black text-[var(--jade)]">
@@ -2665,7 +3046,8 @@ function BagTab(props: {
         <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
           {items.map((item) => {
             const style = RARITY_STYLE[item.rarity] ?? RARITY_STYLE["凡品"] as { text: string; border: string; bg: string };
-            const low = item.rarity === "靈品";
+            const low = item.rarity === "靈品" && !isDurableType(item.type);
+            const broken = isBroken(item);
             return (
               <div key={item.id} className="rounded-2xl border p-3.5"
                 style={{ borderColor: style.border, background: `linear-gradient(170deg, ${style.bg}, rgba(0,0,0,0.35))` }}>
@@ -2680,8 +3062,8 @@ function BagTab(props: {
                         ? <span className="ml-1.5 text-sm text-[var(--dim)]">x{item.count}</span> : null}
                     </p>
                   </div>
-                  <span className="shrink-0 rounded-md bg-black/40 px-2 py-1 text-[11px] text-[var(--dim)]">
-                    戰力 {effPower(item)}{item.level > 0 ? `（基礎 ${item.power}）` : ""}
+                  <span className={`shrink-0 rounded-md bg-black/40 px-2 py-1 text-[11px] ${broken ? "font-bold text-[#ff9a8a]" : "text-[var(--dim)]"}`}>
+                    {broken ? `🔧 損壞待修・戰力 ${effPower(item)} 暫不生效` : `戰力 ${effPower(item)}${item.level > 0 ? `（基礎 ${item.power}）` : ""}`}
                   </span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">{item.desc}</p>
@@ -2702,7 +3084,7 @@ function BagTab(props: {
                       onClick={() => props.onRepair(item.id)}
                       aria-label={`修復${item.name}耐久，需要${repairCostOf(state, item)}靈石`}
                       className="flex-1 rounded-lg border border-[rgba(232,182,76,0.6)] py-2 text-sm font-bold text-[var(--accent)] disabled:opacity-40">
-                      🔧 修復耐久（💎 {repairCostOf(state, item)}）
+                      🔧 {broken ? "修復回滿" : "修復耐久"}（💎 {repairCostOf(state, item)}）{state.spiritStones < repairCostOf(state, item) ? `・還差 ${repairCostOf(state, item) - state.spiritStones}` : ""}
                     </button>
                   )}
                   {(item.type === "丹藥" || item.type === "消耗品") && (
@@ -2785,12 +3167,47 @@ function TasksTab({ state }: { state: GameState }) {
 }
 
 // ---------- 紀錄 ----------
+
 function LogTab({ log, state }: { log: GameData["log"]; state: GameState }) {
-  if (!log.length) return <p className="mt-8 text-center text-sm text-[var(--dim)]">尚無劇情紀錄。</p>;
+  const collected = new Map(state.protoCollection.map((e) => [e.name, e.strength]));
   return (
     <section className="mt-4" aria-label="劇情紀錄">
       <p className="font-display text-lg font-black">🗂 劇情紀錄</p>
-      <RivalCard state={state} full />
+      <div className="sys-frame mt-3 rounded-2xl p-4" aria-label="專屬被動寶物牆">
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="font-display text-lg font-black text-[var(--accent)]">✦ 專屬被動寶物牆</p>
+          <p className="text-sm font-black text-[#ffd75e]">{collected.size}/{EXCLUSIVE_CATALOG.length}</p>
+        </div>
+        <p className="mt-0.5 text-xs text-[var(--dim)]">抽卡池抽不到、不佔背包、獲得即永久生效，唯一不可重複。拍賣會與賭石限定。</p>
+        <div className="mt-2.5 h-2.5 overflow-hidden rounded-full border border-[rgba(232,182,76,0.4)] bg-black/60" aria-label={`收集進度 ${collected.size}/${EXCLUSIVE_CATALOG.length}`}>
+          <div className="h-full rounded-full bg-gradient-to-r from-[#b97f1e] via-[var(--accent)] to-[#ffe9a8] transition-all duration-700"
+            style={{ width: `${(collected.size / EXCLUSIVE_CATALOG.length) * 100}%` }} />
+        </div>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          {EXCLUSIVE_CATALOG.map((c) => {
+            const strength = collected.get(c.name);
+            const owned = strength !== undefined;
+            const style = RARITY_STYLE[c.rarity] ?? RARITY_STYLE["寶品"] as { text: string; border: string; bg: string };
+            return (
+              <div key={c.name}
+                className={`rounded-xl border p-2.5 text-center ${owned ? "" : "opacity-45 saturate-0"}`}
+                style={{ borderColor: owned ? style.border : "var(--border)", background: owned ? `linear-gradient(170deg, ${style.bg}, rgba(0,0,0,0.45))` : "rgba(0,0,0,0.3)" }}
+                aria-label={`${c.name}，${owned ? `已收集，被動${c.passiveLabel}${strength < 1 ? "（搶奪半效）" : ""}` : "尚未收集"}`}>
+                <p className="text-3xl" aria-hidden>{owned ? c.icon : "❓"}</p>
+                <p className="font-display mt-1 text-[13px] font-black leading-snug" style={{ color: owned ? style.text : "var(--dim)" }}>
+                  {owned ? c.name : "？？？"}
+                </p>
+                <p className="mt-0.5 text-[10px] tracking-widest" style={{ color: owned ? style.text : "var(--dim)" }}>{c.rarity}・{c.source}</p>
+                <p className={`mt-1 text-[11px] font-bold leading-snug ${owned ? "text-[var(--jade)]" : "text-[var(--dim)]"}`}>
+                  {owned ? `${c.passiveLabel}${strength < 1 ? "（半效）" : ""}` : "尚未收集"}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <RivalCard state={state} />
+      {!log.length && <p className="mt-6 text-center text-sm text-[var(--dim)]">尚無劇情紀錄。</p>}
       <div className="mt-3 grid gap-3">
         {log.map((entry) => (
           <article key={entry.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
@@ -2801,6 +3218,780 @@ function LogTab({ log, state }: { log: GameData["log"]; state: GameState }) {
         ))}
       </div>
     </section>
+  );
+}
+
+// 劇情觸發判定：推進到拍賣排程集/坊市集自動進互動（拍賣優先），先離開延後一集
+function dueStoryEvent(state: GameState, deferred: Record<StoryEventKind, number>): StoryEventKind | null {
+  if (state.protoAuction && state.turn + 1 >= state.protoAuction.eventTurn && state.turn >= deferred.auction) return "auction";
+  if (state.nextStoneTurn > 0 && state.turn + 1 >= state.nextStoneTurn && state.turn >= deferred.stone
+    && state.spiritStones >= 200 * (1 + majorOf(state.realmIdx))) return "stone";
+  return null;
+}
+function storyEventPreview(state: GameState, deferred: Record<StoryEventKind, number>): string | null {
+  const kind = dueStoryEvent(state, deferred);
+  if (kind === "auction" && state.protoAuction)
+    return `🔨 本次推進將進拍賣會：壓軸${state.protoAuction.rarity}「${state.protoAuction.itemName}」約需 💎 ${state.protoAuction.threshold.toLocaleString("zh-TW")}（你有 💎 ${state.spiritStones.toLocaleString("zh-TW")}）`;
+  if (kind === "stone")
+    return `🪨 本次推進將路過坊市賭石攤：原石 💎 ${(200 * (1 + majorOf(state.realmIdx))).toLocaleString("zh-TW")} 起（你有 💎 ${state.spiritStones.toLocaleString("zh-TW")}）`;
+  return null;
+}
+const AUCTION_CROWD = [
+  "全場倒吸一口涼氣！", "圍觀者議論紛紛，眼睛都直了。", "有人手裡的茶盞都掉地上了。",
+  "「這手筆……」長老們面面相覷。", "全場寂靜，只剩呼吸聲。", "角落裡有人倒吸涼氣：「瘋了，都瘋了！」",
+] as const;
+const AUCTION_NPCS = ["郡城世家少主", "丹宗長老", "神秘黑袍人", "上界使者", "散修大能"] as const;
+
+function AuctionOverlay(props: {
+  state: GameState; settling: boolean; snap: PrefetchSnap | null;
+  onSettle: (result: "win" | "rob" | "fold", finalPrice: number) => Promise<{ message: string; itemLabel: string; debut: Debut | null }>;
+  onClose: (settled: boolean) => void;
+}) {
+  const { state } = props;
+  const auction = state.protoAuction;
+  // 宿敵上限不可見：以門檻與你的餘額共同定價，存夠門檻不保證必勝——
+  // 有時她借了外援的錢上限高過你餘額，你得讀她的猶豫（tells）決定豪擲震懾還是放棄搶奪。
+  const rivalCapRef = useRef(0);
+  if (auction && rivalCapRef.current === 0) {
+    // 存夠門檻多半能贏、但成交價會逼近你的餘額；少數場次她借到外援錢上限高過你，得靠豪擲震懾或搶奪
+    const byThreshold = auction.threshold * (0.9 + Math.random() * 0.45);
+    const byBalance = state.spiritStones * (0.65 + Math.random() * 0.4);
+    rivalCapRef.current = Math.round(Math.max(byThreshold, Math.min(byBalance, auction.threshold * 1.6)) / 10) * 10;
+  }
+  const ambushUsedRef = useRef(false);
+  const [phase, setPhase] = useState<"intro" | "bidding" | "hammer" | "choice" | "result">("intro");
+  const [price, setPrice] = useState(auction ? Math.round(auction.threshold * 0.35 / 10) * 10 : 0);
+  const [leader, setLeader] = useState<"none" | "you" | "rival" | "npc">("none");
+  const [round, setRound] = useState(0);
+  const [hammerCount, setHammerCount] = useState(3);
+  const [crowd, setCrowd] = useState("");
+  const [tell, setTell] = useState("");
+  const [waitingRival, setWaitingRival] = useState(false);
+  const [resultMsg, setResultMsg] = useState("");
+  const [debut, setDebut] = useState<Debut | null>(null);
+  const [fast, setFast] = useState(false);
+  const timersRef = useRef<number[]>([]);
+  const recordedRef = useRef(false);
+  const fastRef = useRef(false);
+  const priceRef = useRef(price);
+  const rivalName = state.rival?.name ?? "宿敵";
+
+  useEffect(() => () => timersRef.current.forEach((t) => window.clearTimeout(t)), []);
+  const later = (fn: () => void, ms: number) => {
+    timersRef.current.push(window.setTimeout(fn, fastRef.current ? Math.max(120, ms / 7) : ms));
+  };
+  const recordOnce = () => {
+    if (!recordedRef.current) {
+      recordedRef.current = true;
+    }
+  };
+  const setPriceBoth = (v: number) => { priceRef.current = v; setPrice(v); };
+
+  if (!auction) return null;
+  const afford = state.spiritStones >= auction.threshold;
+  const bidSteady = Math.round(price * 1.08 / 10) * 10;
+  const bidPress = Math.round(price * 1.18 / 10) * 10;
+  const bidBlast = Math.round(price * 1.35 / 10) * 10;
+
+  // 猶豫 tells：剩餘上限越少，她停頓越久、加價越小、話越虛——讀牌的依據
+  const tellFor = (headroom: number): { text: string; delay: number; inc: number } => {
+    if (headroom > 0.4) return {
+      text: `「${rivalName}」${state.rival?.signature ?? "冷笑一聲"}，出手毫不猶豫——她的錢袋還很鼓。`,
+      delay: 1500, inc: 1.16,
+    };
+    if (headroom > 0.18) return {
+      text: `「${rivalName}」頓了一下，瞥了眼身旁的外援，才咬牙舉牌——開始吃力了。`,
+      delay: 2600, inc: 1.11,
+    };
+    return {
+      text: `「${rivalName}」手指發顫，摸了摸錢袋又放下，聲音都虛了：「${state.rival?.catchphrase ?? "你也配？"}」——快到極限了！`,
+      delay: 3800, inc: 1.06,
+    };
+  };
+
+  const rivalRespond = (playerAmount: number, style: "steady" | "press" | "blast") => {
+    setWaitingRival(true);
+    const cap = rivalCapRef.current;
+    const headroom = Math.max(0, (cap - playerAmount) / Math.max(1, cap));
+    const tellInfo = tellFor(headroom);
+    setTell(tellInfo.text);
+    // 豪擲震懾：價格逼近她上限時，氣勢有機會讓她提前放棄（但小心落錘突襲）
+    const intimidated = style === "blast" && playerAmount > cap * 0.78 && Math.random() < 0.45;
+    later(() => {
+      setWaitingRival(false);
+      if (playerAmount < cap && !intimidated) {
+        const next = Math.min(cap, Math.round(playerAmount * tellInfo.inc / 10) * 10);
+        setPriceBoth(next);
+        setLeader("rival");
+        setRound((r) => r + 1);
+        sfx.rivalBid();
+        setCrowd(`「${rivalName}」出價 💎 ${next.toLocaleString("zh-TW")}！${pickRandom(AUCTION_CROWD)}`);
+        later(() => sfx.crowd(), 350);
+      } else {
+        startHammer(playerAmount, intimidated);
+      }
+    }, tellInfo.delay + 900);
+  };
+
+  const startHammer = (amount: number, intimidated: boolean) => {
+    setPhase("hammer");
+    setHammerCount(3);
+    setTell("");
+    setCrowd(intimidated
+      ? `豪擲震懾全場！「${rivalName}」被你的氣勢壓住，舉牌的手停在半空——`
+      : `「${rivalName}」臉色鐵青，咬牙切齒——跟不起了！全場寂靜…`);
+    sfx.hammer(); vibrate(40);
+    later(() => { setHammerCount(2); sfx.hammer(); }, 1300);
+    later(() => {
+      // 落錘前突襲：她借外援的錢殺回來（只此一次），你還得再決策一輪
+      const cap = rivalCapRef.current;
+      const ambushPrice = Math.round(Math.min(cap * 1.22, amount * 1.13) / 10) * 10;
+      if (!ambushUsedRef.current && ambushPrice > amount && Math.random() < 0.55) {
+        ambushUsedRef.current = true;
+        rivalCapRef.current = Math.round(cap * 1.22 / 10) * 10;
+        setPhase("bidding");
+        setPriceBoth(ambushPrice);
+        setLeader("rival");
+        setRound((r) => r + 1);
+        sfx.ambush(); vibrate([60, 40, 90]);
+        setCrowd(`⚡ 突襲加價！「${rivalName}」身旁外援甩出一袋靈石，她獰笑舉牌 💎 ${ambushPrice.toLocaleString("zh-TW")}——落錘前一刻被截胡！`);
+        setTell("外援的錢袋已經見底——這是她最後一搏，再壓過去她就沒戲了。");
+        later(() => sfx.crowd(), 400);
+      } else {
+        setHammerCount(1);
+        sfx.hammer(); vibrate([50, 30, 80]);
+        later(() => { void settle("win", amount); }, 1100);
+      }
+    }, 2600);
+  };
+
+  const startBidding = () => {
+    sfx.click();
+    setPhase("bidding");
+    setCrowd(`拍賣師敲錘：「壓軸${auction.rarity}『${auction.itemName}』，起拍 💎 ${price.toLocaleString("zh-TW")}！」`);
+    sfx.hammer();
+    // NPC 暖場兩輪把氣氛炒熱，宿敵才壓軸進場——刺激點每 2-3 秒一個
+    later(() => {
+      const npc = pickRandom(AUCTION_NPCS);
+      const next = Math.round(priceRef.current * 1.18 / 10) * 10;
+      setPriceBoth(next); setLeader("npc"); setRound((r) => r + 1);
+      sfx.bid();
+      setCrowd(`${npc}率先舉牌 💎 ${next.toLocaleString("zh-TW")}！`);
+    }, 2100);
+    later(() => {
+      const next = Math.round(priceRef.current * 1.15 / 10) * 10;
+      setPriceBoth(next); setLeader("rival"); setRound((r) => r + 1);
+      sfx.rivalBid(); vibrate(30);
+      setCrowd(`「${rivalName}」${state.rival?.signature ?? "冷笑一聲"}：「${state.rival?.catchphrase ?? "你也配？"}」出價 💎 ${next.toLocaleString("zh-TW")}，目光挑釁地看著你！`);
+      setTell("她的上限沒人知道——看她每次跟價的猶豫程度，判斷還剩多少底氣。");
+      later(() => sfx.crowd(), 400);
+    }, 4600);
+  };
+
+  const playerBid = (amount: number, style: "steady" | "press" | "blast") => {
+    if (amount > state.spiritStones || leader === "you" || waitingRival) return;
+    setPriceBoth(amount);
+    setLeader("you");
+    setRound((r) => r + 1);
+    if (style === "blast") { sfx.coin(); vibrate([30, 30, 50]); setCrowd(`💥 你豪擲 💎 ${amount.toLocaleString("zh-TW")}！${pickRandom(AUCTION_CROWD)}`); }
+    else { sfx.bid(); setCrowd(`你出價 💎 ${amount.toLocaleString("zh-TW")}。${pickRandom(AUCTION_CROWD)}`); }
+    later(() => sfx.crowd(), 500);
+    rivalRespond(amount, style);
+  };
+
+  const settle = async (result: "win" | "rob" | "fold", finalPrice: number) => {
+    try {
+      const r = await props.onSettle(result, finalPrice);
+      setResultMsg(r.message);
+      if (r.debut) setDebut(r.debut);
+      if (result === "win") { sfx.coin(); vibrate([40, 40, 80]); }
+    } catch (e) {
+      setResultMsg(e instanceof Error ? e.message : "結算失敗，請再試一次");
+    }
+    setPhase("result");
+    recordOnce();
+  };
+
+  return (
+    <div data-sfx-zone="custom" className="fixed inset-0 z-[60] overflow-y-auto bg-[rgba(10,6,2,0.96)] backdrop-blur-sm"
+      role="dialog" aria-modal="true" aria-label="拍賣會競拍">
+      <div className="relative mx-auto flex min-h-full w-full max-w-md flex-col items-center justify-center [&>*]:shrink-0 px-5 pt-10 pb-safe-offset-28">
+        <p className="text-6xl" aria-hidden>🔨</p>
+        <p className="font-display mt-2 text-center text-3xl font-black text-[var(--accent)]">拍賣會</p>
+        <p className="mt-1 text-center text-sm text-[var(--dim)]">
+          壓軸{auction.rarity}「<span className="font-black text-[#ffd75e]">{auction.itemName}</span>」・{auction.desc}
+        </p>
+        <p className="mt-1 text-center text-xs text-[var(--dim)]">
+          門檻約 💎 {auction.threshold.toLocaleString("zh-TW")}（約存兩集收入）・你有 💎 {state.spiritStones.toLocaleString("zh-TW")}
+          {afford ? <span className="text-[var(--jade)]">（存夠門檻，但宿敵上限未知）</span> : <span className="text-[#ff9a8a]">（未達門檻：軟門檻，輸了可搶奪降級獎勵）</span>}
+          ・宿敵「{rivalName}」同場競拍
+        </p>
+        <div className="mt-2 flex items-center gap-2">
+          <p className="rounded-full bg-black/40 px-3 py-1 text-[11px] text-[var(--jade)]">☯ 下一集劇情背景推演中，競拍結束直接接上</p>
+          <SfxToggle />
+        </div>
+
+        {phase === "intro" && (
+          <div className="mt-6 grid w-full gap-2.5">
+            <p className="text-center text-sm leading-relaxed text-[var(--dim)]">
+              宿敵的出價上限沒人知道。看她跟價時<span className="font-bold text-[#ffe9a8]">猶豫多久、加價多小</span>讀她的底氣：
+              穩加省錢、豪擲有機會震懾她提前放棄——但小心落錘前她借外援突襲加價。
+            </p>
+            <button type="button" onClick={startBidding} aria-label="開始競拍"
+              className="font-display w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)]">
+              🔨 開始競拍
+            </button>
+            <button type="button" onClick={() => { recordOnce(); props.onClose(false); }} aria-label="離開拍賣會"
+              className="w-full rounded-xl border border-[var(--border)] py-3 text-sm text-[var(--dim)]">
+              先離開存錢（之後推進再自動進場）
+            </button>
+          </div>
+        )}
+
+        {(phase === "bidding" || phase === "hammer") && (
+          <>
+            <div key={`${price}-${round}`} className="bid-flash mt-6 w-full rounded-2xl border border-[rgba(255,200,60,0.55)] bg-black/40 px-4 py-5 text-center">
+              <p className="text-xs tracking-[0.35em] text-[var(--dim)]">當 前 價</p>
+              <p className="font-display mt-1 whitespace-nowrap text-[clamp(2rem,11vw,3rem)] font-black text-[#ffd75e]">
+                💎 <AnimatedNumber value={price} durationMs={700} />
+              </p>
+              <p className="mt-2 text-sm font-bold">
+                {leader === "you" ? <span className="text-[var(--jade)]">你領先！</span>
+                  : leader === "rival" ? <span className="text-[#ff9a8a]">「{rivalName}」領先</span>
+                  : leader === "npc" ? <span className="text-[var(--dim)]">路人領先</span>
+                  : <span className="text-[var(--dim)]">等待出價…</span>}
+                <span className="ml-2 text-xs font-normal text-[var(--dim)]">第 {round} 輪・你有 💎 {state.spiritStones.toLocaleString("zh-TW")}</span>
+              </p>
+            </div>
+            {crowd && <p key={crowd} className="crowd-in mt-3 min-h-10 text-center text-sm leading-relaxed text-[#ffe9a8]" role="status">{crowd}</p>}
+            {tell && <p className="mt-1 min-h-9 text-center text-xs leading-relaxed text-[var(--jade)]">👀 {tell}</p>}
+            {waitingRival && phase === "bidding" && (
+              <p className="mt-1 animate-pulse text-center text-sm text-[var(--dim)]">「{rivalName}」盯著你，手指在牌子上敲…</p>
+            )}
+            {phase === "hammer" ? (
+              <div className="mt-4 text-center" aria-label={`落錘倒數 ${hammerCount}`}>
+                <p key={hammerCount} className="hammer-swing text-7xl" aria-hidden>🔨</p>
+                <p className="font-display mt-1 text-2xl font-black text-[#ffd75e]">
+                  {hammerCount === 3 ? "一次！" : hammerCount === 2 ? "兩次！" : "三次——成交！"}
+                </p>
+                <p className="mt-1 text-xs text-[var(--dim)]">全場屏息…小心最後一刻有人突襲</p>
+              </div>
+            ) : (
+              <div className="mt-4 grid w-full gap-2.5">
+                <div className="grid grid-cols-3 gap-2">
+                  <button type="button" disabled={leader === "you" || waitingRival || bidSteady > state.spiritStones}
+                    onClick={() => playerBid(bidSteady, "steady")} aria-label={`穩加價到 ${bidSteady} 靈石`}
+                    className="rounded-xl border border-[rgba(63,216,199,0.7)] px-1 py-3.5 text-base font-black leading-snug text-[var(--jade)] disabled:opacity-40">
+                    穩加
+                    <span className="mt-0.5 block whitespace-nowrap text-xs font-bold leading-normal opacity-90">💎 {bidSteady.toLocaleString("zh-TW")}</span>
+                  </button>
+                  <button type="button" disabled={leader === "you" || waitingRival || bidPress > state.spiritStones}
+                    onClick={() => playerBid(bidPress, "press")} aria-label={`壓價到 ${bidPress} 靈石`}
+                    className="rounded-xl border border-[rgba(232,182,76,0.7)] px-1 py-3.5 text-base font-black leading-snug text-[var(--accent)] disabled:opacity-40">
+                    壓價
+                    <span className="mt-0.5 block whitespace-nowrap text-xs font-bold leading-normal opacity-90">💎 {bidPress.toLocaleString("zh-TW")}</span>
+                  </button>
+                  <button type="button" disabled={leader === "you" || waitingRival || bidBlast > state.spiritStones}
+                    onClick={() => playerBid(bidBlast, "blast")} aria-label={`豪擲加價到 ${bidBlast} 靈石，有機會震懾宿敵`}
+                    className="font-display rounded-xl bg-[var(--accent)] px-1 py-3.5 text-base font-black leading-snug text-[var(--on-accent)] disabled:opacity-40">
+                    豪擲💥
+                    <span className="mt-0.5 block whitespace-nowrap text-xs font-bold leading-normal opacity-90">💎 {bidBlast.toLocaleString("zh-TW")}</span>
+                  </button>
+                </div>
+                <p className="text-center text-[11px] text-[var(--dim)]">豪擲逼近她上限時有機會震懾她提前放棄；穩加省錢但給她喘息跟價</p>
+                {bidSteady > state.spiritStones && leader !== "you" && (
+                  <p className="text-center text-xs text-[#ff9a8a]">靈石不夠再加價了——放棄，或動手搶（獎勵降級，不卡主線）。</p>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <button type="button" aria-label={fast ? "恢復正常演出速度" : "加速演出"} aria-pressed={fast}
+                    onClick={() => { fastRef.current = !fast; setFast(!fast); }}
+                    className="rounded-full border border-[var(--border)] px-4 py-2 text-xs text-[var(--dim)]">
+                    {fast ? "⏩ 加速中（點恢復）" : "⏩ 加速演出"}
+                  </button>
+                  <button type="button" onClick={() => setPhase("choice")} aria-label="放棄競拍"
+                    className="rounded-full border border-[var(--border)] px-4 py-2 text-xs text-[var(--dim)]">
+                    放棄競拍
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {phase === "choice" && (
+          <div className="mt-6 grid w-full gap-2.5">
+            <p className="text-center text-sm leading-relaxed text-[var(--dim)]">
+              「{rivalName}」得意洋洋：「{state.rival?.catchphrase ?? "你也配？"}」<br />就這麼算了？
+            </p>
+            <button type="button" disabled={props.settling} onClick={() => { sfx.ambush(); vibrate(70); void settle("rob", 0); }}
+              aria-label="動手搶奪寶物"
+              className="font-display w-full rounded-xl bg-[var(--danger)] py-4 text-lg font-black leading-normal tracking-widest text-white disabled:opacity-50">
+              ⚔️ 動手搶！（降級獎勵）
+            </button>
+            <button type="button" disabled={props.settling} onClick={() => void settle("fold", 0)}
+              aria-label="認輸離場領安慰獎"
+              className="w-full rounded-xl border border-[var(--border)] py-3 text-sm text-[var(--dim)] disabled:opacity-50">
+              認輸離場（安慰獎：抽卡券＋靈石）
+            </button>
+            <button type="button" onClick={() => setPhase("bidding")} aria-label="回到競拍"
+              className="w-full rounded-xl border border-dashed border-[var(--border)] py-3 text-sm text-[var(--dim)]">
+              ← 回到競拍
+            </button>
+          </div>
+        )}
+
+        {phase === "result" && (
+          <>
+            <p className="crowd-in mt-6 w-full rounded-2xl border border-[rgba(255,200,60,0.55)] bg-[rgba(255,190,40,0.1)] px-4 py-4 text-center text-sm leading-relaxed text-[#ffe9a8]">
+              {resultMsg}
+            </p>
+            <button type="button" onClick={() => props.onClose(true)} aria-label="離開拍賣會接劇情"
+              className="font-display mt-5 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)]">
+              接劇情 →
+            </button>
+          </>
+        )}
+        {props.settling && <p className="mt-4 text-sm text-[var(--dim)]">🔨 結算中…</p>}
+      </div>
+      {debut && <DebutOverlay debut={debut} onClose={() => setDebut(null)} />}
+    </div>
+  );
+}
+
+type WindowSignal = "green" | "fog" | "white" | "crack";
+type SecondSignal = "full-green" | "extend" | "broken";
+interface StoneChoice { icon: string; clues: { text: string; score: number }[]; clueScore: number }
+
+const STONE_CLUES_GOOD = [
+  { text: "松花密布", score: 2 }, { text: "蟒帶纏腰", score: 2 },
+  { text: "皮殼發霧", score: 1 }, { text: "重量壓手", score: 1 },
+  { text: "砂粒細膩", score: 1 },
+];
+const STONE_CLUES_BAD = [
+  { text: "表面有裂紋", score: -2 }, { text: "皮殼粗糙", score: -1 },
+  { text: "輕飄飄的", score: -1 }, { text: "雜色斑駁", score: -1 },
+];
+function rollStones(): StoneChoice[] {
+  const icons = ["🪨", "🌑", "🗿"];
+  return icons.map((icon) => {
+    const clues: { text: string; score: number }[] = [];
+    const goodCount = Math.random() < 0.45 ? 2 : Math.random() < 0.7 ? 1 : 0;
+    for (let i = 0; i < goodCount; i++) clues.push(pickRandom(STONE_CLUES_GOOD));
+    if (clues.length < 2 && Math.random() < 0.65) clues.push(pickRandom(STONE_CLUES_BAD));
+    if (!clues.length) clues.push({ text: "平平無奇", score: 0 });
+    const clueScore = Math.max(-3, Math.min(4, clues.reduce((s, c) => s + c.score, 0)));
+    return { icon, clues, clueScore };
+  });
+}
+function rollWindowSignal(clueScore: number): WindowSignal {
+  // 線索越好，開窗見綠機率越高——選石不是裝飾，是真資訊
+  const green = 0.24 + clueScore * 0.055;
+  const fog = 0.3;
+  const white = Math.max(0.1, 0.29 - clueScore * 0.03);
+  const r = Math.random();
+  if (r < green) return "green";
+  if (r < green + fog) return "fog";
+  if (r < green + fog + white) return "white";
+  return "crack";
+}
+function rollSecondSignal(first: WindowSignal, clueScore: number): SecondSignal {
+  const full = (first === "green" ? 0.34 : first === "fog" ? 0.2 : first === "white" ? 0.07 : 0.1)
+    + clueScore * 0.03;
+  const extend = 0.4;
+  const r = Math.random();
+  if (r < full) return "full-green";
+  if (r < full + extend) return "extend";
+  return "broken";
+}
+const WINDOW_LABEL: Record<WindowSignal, { title: string; desc: string; color: string; offerMult: number }> = {
+  green: { title: "開窗見綠！", desc: "窗口透出濃郁綠意，圍觀者倒吸一口涼氣——商人已經在喊價了。", color: "#4ade80", offerMult: 1.45 },
+  fog: { title: "開窗見霧", desc: "霧層下隱約有色，說不準是寶是廢，商人出價保守。", color: "#a8b0bd", offerMult: 1.05 },
+  white: { title: "開窗見白", desc: "窗口一片灰白，圍觀者搖頭——再切下去多半更慘，但萬一呢？", color: "#e5e7eb", offerMult: 0.5 },
+  crack: { title: "開窗見裂！", desc: "裂紋貫穿石心，綠意沿裂縫滲出——要嘛碎成廢石，要嘛裂中藏寶。", color: "#ff9a8a", offerMult: 0.35 },
+};
+const SECOND_LABEL: Record<SecondSignal, { title: string; desc: string; color: string; offerMult: number }> = {
+  "full-green": { title: "深切滿綠！", desc: "切面整片帝王綠，商人眼睛都紅了，喊價一路飆——全切可能出寶物，也可能切出裂。", color: "#4ade80", offerMult: 1.7 },
+  extend: { title: "色帶延伸", desc: "綠色帶往石心延伸，有戲但不確定，商人願意加價接盤。", color: "#3fd8c7", offerMult: 1.1 },
+  broken: { title: "色根斷裂", desc: "綠意到這裡斷了，石心恐怕是空的——停手止損，還是賭最後一刀？", color: "#ff9a8a", offerMult: 0.35 },
+};
+
+function StoneOverlay(props: {
+  state: GameState; settling: boolean; snap: PrefetchSnap | null;
+  onSettle: (args: {
+    tier: number; clueScore: number; windowSignal: WindowSignal;
+    depth: "stop1" | "stop2" | "full"; secondSignal: SecondSignal | null;
+  }) => Promise<{ outcome: string; message: string; itemLabel: string; stonesDelta: number; debut: Debut | null }>;
+  onClose: (settled: boolean) => void;
+}) {
+  const { state } = props;
+  const major = majorOf(state.realmIdx);
+  const tiers = [
+    { name: "普通原石", cost: 200 * (1 + major), desc: "坊市邊角料，練手" },
+    { name: "精品原石", cost: 600 * (1 + major), desc: "皮殼有松花，出寶率更高" },
+    { name: "鎮攤原石", cost: 1500 * (1 + major), desc: "老坑種，有機會出仙品" },
+  ];
+  const [tier, setTier] = useState(0);
+  const [stones, setStones] = useState<StoneChoice[]>(rollStones);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [phase, setPhase] = useState<"pick" | "window-cut" | "window" | "deep-cut" | "deep" | "full-cut" | "result">("pick");
+  const [windowSignal, setWindowSignal] = useState<WindowSignal>("fog");
+  const [secondSignal, setSecondSignal] = useState<SecondSignal | null>(null);
+  const [cutBeat, setCutBeat] = useState("");
+  const [result, setResult] = useState<{ outcome: string; message: string; itemLabel: string; stonesDelta: number; debut: Debut | null } | null>(null);
+  const [debut, setDebut] = useState<Debut | null>(null);
+  const [error, setError] = useState("");
+  const [fast, setFast] = useState(false);
+  const timersRef = useRef<number[]>([]);
+  const recordedRef = useRef(false);
+  const fastRef = useRef(false);
+  const cost = tiers[tier]?.cost ?? 0;
+  const chosen = picked !== null ? stones[picked] : undefined;
+
+  useEffect(() => () => timersRef.current.forEach((t) => window.clearTimeout(t)), []);
+  const later = (fn: () => void, ms: number) => {
+    timersRef.current.push(window.setTimeout(fn, fastRef.current ? Math.max(120, ms / 7) : ms));
+  };
+  const recordOnce = () => {
+    if (!recordedRef.current) {
+      recordedRef.current = true;
+    }
+  };
+
+  // 三段切演出：每段切石刀聲＋圍觀者反應＋訊號揭曉，決策點在段與段之間
+  const playCut = (stage: "window" | "deep" | "full", done: () => void) => {
+    setPhase(stage === "window" ? "window-cut" : stage === "deep" ? "deep-cut" : "full-cut");
+    const beats = stage === "window"
+      ? ["切石師傅在皮殼上開小窗，石粉簌簌落下…", "水沖掉石粉，圍觀者全湊了上來…", "窗口透出顏色了——"]
+      : stage === "deep"
+        ? ["你點頭深切，刀片沿色帶切入…", "圍觀者屏住呼吸，有人小聲喊「漲、漲、漲」…", "切面掀開——"]
+        : ["全切到底！刀片貫穿整塊原石…", "石塊裂成兩半，靈光從裂縫裡溢出來…", "石心揭曉——"];
+    setCutBeat(beats[0] ?? "");
+    sfx.cut();
+    later(() => { setCutBeat(beats[1] ?? ""); sfx.cut(); }, 1900);
+    later(() => { setCutBeat(beats[2] ?? ""); sfx.heartbeat(); vibrate(30); }, 3800);
+    later(done, 4900);
+  };
+
+  const buyAndWindow = () => {
+    if (!chosen) return;
+    sfx.coin();
+    setError("");
+    const signal = rollWindowSignal(chosen.clueScore);
+    setWindowSignal(signal);
+    playCut("window", () => {
+      setPhase("window");
+      if (signal === "green") { sfx.reveal(); vibrate([30, 40, 60]); }
+      else if (signal === "crack") { sfx.crack(); vibrate(80); }
+      else sfx.crowd();
+    });
+  };
+
+  const deepCut = () => {
+    if (!chosen) return;
+    sfx.click();
+    const second = rollSecondSignal(windowSignal, chosen.clueScore);
+    setSecondSignal(second);
+    playCut("deep", () => {
+      setPhase("deep");
+      if (second === "full-green") { sfx.reveal(); vibrate([30, 40, 80]); }
+      else if (second === "broken") { sfx.crack(); vibrate(80); }
+      else sfx.crowd();
+    });
+  };
+
+  const settle = async (depth: "stop1" | "stop2" | "full") => {
+    if (!chosen) return;
+    const doSettle = async () => {
+      try {
+        const r = await props.onSettle({
+          tier, clueScore: chosen.clueScore, windowSignal, depth, secondSignal,
+        });
+        setResult(r);
+        setPhase("result");
+        if (r.debut) setDebut(r.debut);
+        if (r.outcome === "treasure") { sfx.fanfare(); vibrate([50, 40, 100]); }
+        else if (r.stonesDelta > 0) { sfx.coin(); vibrate(50); }
+        else { sfx.bust(); vibrate(60); }
+        recordOnce();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "切石失敗");
+        setPhase(depth === "stop1" ? "window" : "deep");
+      }
+    };
+    if (depth === "full") {
+      sfx.click();
+      playCut("full", () => { void doSettle(); });
+    } else {
+      sfx.coin();
+      void doSettle();
+    }
+  };
+
+  const cutting = phase === "window-cut" || phase === "deep-cut" || phase === "full-cut";
+  const win = WINDOW_LABEL[windowSignal];
+  const sec = secondSignal ? SECOND_LABEL[secondSignal] : null;
+
+  return (
+    <div data-sfx-zone="custom" className="fixed inset-0 z-[60] overflow-y-auto bg-[rgba(4,10,8,0.96)] backdrop-blur-sm"
+      role="dialog" aria-modal="true" aria-label="賭石切石">
+      <div className="relative mx-auto flex min-h-full w-full max-w-md flex-col items-center justify-center [&>*]:shrink-0 px-5 pt-10 pb-safe-offset-28">
+        <p className="text-6xl" aria-hidden>🪨</p>
+        <p className="font-display mt-2 text-center text-3xl font-black text-[var(--jade)]">賭石攤</p>
+        <p className="mt-1 text-center text-sm text-[var(--dim)]">你有 💎 {state.spiritStones.toLocaleString("zh-TW")}・三段切：開窗見色→停手或深切→全切賭寶物</p>
+        <div className="mt-2 flex items-center gap-2">
+          <p className="rounded-full bg-black/40 px-3 py-1 text-[11px] text-[var(--jade)]">☯ 下一集劇情背景推演中，切完直接接上</p>
+          <SfxToggle />
+        </div>
+        {error && <p className="mt-3 text-center text-sm text-[#ff9a8a]">{error}</p>}
+
+        {phase === "pick" && (
+          <>
+            <div className="mt-5 grid w-full gap-2">
+              {tiers.map((t, i) => (
+                <button key={t.name} type="button" aria-pressed={tier === i}
+                  aria-label={`選${t.name}，${t.cost}靈石`}
+                  onClick={() => { setTier(i); sfx.click(); }}
+                  className={`rounded-xl border p-3 text-left ${tier === i ? "border-[var(--jade)] bg-[rgba(63,216,199,0.1)]" : "border-[var(--border)] bg-black/25"}`}>
+                  <span className="flex justify-between gap-2">
+                    <span className="font-display font-bold">{t.name}</span>
+                    <span className="font-black text-[var(--accent)]">💎 {t.cost.toLocaleString("zh-TW")}</span>
+                  </span>
+                  <span className="mt-0.5 block text-xs text-[var(--dim)]">{t.desc}</span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-4 text-sm text-[var(--dim)]">看線索挑原石（松花/蟒帶是好兆頭，裂紋要小心）：</p>
+            <div className="mt-2 grid w-full grid-cols-3 gap-2.5">
+              {stones.map((stone, i) => (
+                <button key={i} type="button" aria-pressed={picked === i}
+                  aria-label={`選第 ${i + 1} 塊原石，線索：${stone.clues.map((c) => c.text).join("、")}`}
+                  onClick={() => { setPicked(i); sfx.click(); }}
+                  className={`rounded-2xl border px-1.5 py-4 ${picked === i ? "border-[var(--jade)] bg-[rgba(63,216,199,0.12)]" : "border-[var(--border)] bg-black/30"}`}>
+                  <span className="block text-5xl" aria-hidden>{stone.icon}</span>
+                  <span className="mt-2 grid gap-1">
+                    {stone.clues.map((c) => (
+                      <span key={c.text} className={`rounded-full px-1 py-0.5 text-[11px] font-bold ${c.score > 0 ? "bg-[rgba(74,222,128,0.16)] text-[#4ade80]" : c.score < 0 ? "bg-[rgba(224,74,58,0.16)] text-[#ff9a8a]" : "bg-black/40 text-[var(--dim)]"}`}>
+                        {c.text}
+                      </span>
+                    ))}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={() => { setStones(rollStones()); setPicked(null); sfx.click(); }}
+              aria-label="換一批原石"
+              className="mt-2.5 text-xs text-[var(--dim)] underline underline-offset-2">
+              換一批原石看看
+            </button>
+            <button type="button" disabled={picked === null || props.settling || state.spiritStones < cost}
+              onClick={buyAndWindow} aria-label="買下並開窗"
+              className="font-display mt-3 w-full rounded-xl bg-[var(--jade)] py-4 text-xl font-black leading-normal tracking-widest text-black disabled:opacity-40">
+              {state.spiritStones < cost ? "靈石不足" : picked === null ? "先挑一塊原石" : `💎 ${cost.toLocaleString("zh-TW")} 買下，開窗見色`}
+            </button>
+            <button type="button" onClick={() => { recordOnce(); props.onClose(false); }} aria-label="離開賭石攤"
+              className="mt-2.5 w-full rounded-xl border border-[var(--border)] py-3 text-sm text-[var(--dim)]">
+              先離開（之後推進再自動進攤）
+            </button>
+          </>
+        )}
+
+        {cutting && (
+          <>
+            <p className="stone-shake mt-6 text-8xl" aria-hidden>{chosen?.icon ?? "🪨"}</p>
+            <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-black/60" aria-hidden>
+              <div key={phase} className="cut-progress h-full rounded-full bg-gradient-to-r from-[#1f8a7d] to-[var(--jade)]"
+                style={{ animationDuration: `${fast ? 700 : 4900}ms` }} />
+            </div>
+            <p key={cutBeat} className="crowd-in mt-4 min-h-12 text-center text-base leading-relaxed text-[#c9f5ee]" role="status">
+              {cutBeat}
+            </p>
+            <button type="button" aria-label={fast ? "恢復正常演出速度" : "加速切石演出"} aria-pressed={fast}
+              onClick={() => { fastRef.current = !fast; setFast(!fast); }}
+              className="mt-2 rounded-full border border-[var(--border)] px-4 py-2 text-xs text-[var(--dim)]">
+              {fast ? "⏩ 加速中（點恢復）" : "⏩ 加速演出"}
+            </button>
+          </>
+        )}
+
+        {phase === "window" && (
+          <>
+            <p className="stone-reveal mt-6 text-8xl" aria-hidden>
+              {windowSignal === "green" ? "💚" : windowSignal === "fog" ? "🌫️" : windowSignal === "white" ? "⬜" : "💔"}
+            </p>
+            <p className="font-display mt-2 text-center text-4xl font-black" style={{ color: win.color }}>{win.title}</p>
+            <p className="mt-2 max-w-sm text-center text-sm leading-relaxed text-[var(--dim)]">{win.desc}</p>
+            <div className="mt-5 grid w-full gap-2.5">
+              <button type="button" disabled={props.settling} onClick={() => void settle("stop1")}
+                aria-label={`停手賣給商人，穩拿 ${Math.round(cost * win.offerMult)} 靈石`}
+                className="rounded-xl border border-[rgba(232,182,76,0.7)] px-3 py-4 text-base font-black leading-snug text-[var(--accent)] disabled:opacity-50">
+                🤝 停手賣掉，穩拿 💎 {Math.round(cost * win.offerMult).toLocaleString("zh-TW")}
+                <span className="mt-0.5 block text-xs font-bold leading-normal opacity-80">
+                  {win.offerMult >= 1 ? `淨賺 💎 ${Math.round(cost * (win.offerMult - 1)).toLocaleString("zh-TW")}` : `止損，少虧 💎 ${Math.round(cost * (1 - win.offerMult)).toLocaleString("zh-TW")}`}
+                </span>
+              </button>
+              <button type="button" disabled={props.settling} onClick={deepCut}
+                aria-label="深切一刀，賭色帶延伸"
+                className="font-display rounded-xl bg-[var(--jade)] py-4 text-lg font-black leading-normal tracking-widest text-black disabled:opacity-50">
+                🔪 深切一刀，賭更大
+              </button>
+              <p className="text-center text-[11px] text-[var(--dim)]">深切後還能停手；全切到底才有機會出賭石限定被動寶物</p>
+            </div>
+          </>
+        )}
+
+        {phase === "deep" && sec && (
+          <>
+            <p className="stone-reveal mt-6 text-8xl" aria-hidden>
+              {secondSignal === "full-green" ? "✨" : secondSignal === "extend" ? "💚" : "💔"}
+            </p>
+            <p className="font-display mt-2 text-center text-4xl font-black" style={{ color: sec.color }}>{sec.title}</p>
+            <p className="mt-2 max-w-sm text-center text-sm leading-relaxed text-[var(--dim)]">{sec.desc}</p>
+            <div className="mt-5 grid w-full gap-2.5">
+              <button type="button" disabled={props.settling} onClick={() => void settle("stop2")}
+                aria-label={`停手賣給商人，穩拿 ${Math.round(cost * sec.offerMult)} 靈石`}
+                className="rounded-xl border border-[rgba(232,182,76,0.7)] px-3 py-4 text-base font-black leading-snug text-[var(--accent)] disabled:opacity-50">
+                🤝 停手賣掉，穩拿 💎 {Math.round(cost * sec.offerMult).toLocaleString("zh-TW")}
+                <span className="mt-0.5 block text-xs font-bold leading-normal opacity-80">
+                  {sec.offerMult >= 1 ? `淨賺 💎 ${Math.round(cost * (sec.offerMult - 1)).toLocaleString("zh-TW")}` : `止損，少虧 💎 ${Math.round(cost * (1 - sec.offerMult)).toLocaleString("zh-TW")}`}
+                </span>
+              </button>
+              <button type="button" disabled={props.settling} onClick={() => void settle("full")}
+                aria-label="全切到底，賭被動寶物"
+                className="font-display rounded-xl bg-[var(--accent)] py-4 text-lg font-black leading-normal tracking-widest text-[var(--on-accent)] disabled:opacity-50">
+                💥 全切到底，賭寶物！
+              </button>
+              <p className="text-center text-[11px] text-[var(--dim)]">全切：出寶物／靈石礦心／開垮碎靈石，三選一，貪不貪由你</p>
+            </div>
+          </>
+        )}
+
+        {phase === "result" && result && (
+          <>
+            <p className="stone-reveal mt-6 text-8xl" aria-hidden>
+              {result.outcome === "treasure" ? "✨" : result.outcome === "stones" ? "💎" : "🪨"}
+            </p>
+            <p className={`font-display mt-2 text-center text-3xl font-black ${result.outcome === "bust" ? "text-[var(--dim)]" : "text-[#ffd75e]"}`}>
+              {result.outcome === "treasure" ? "切漲了！" : result.stonesDelta > 0 ? "賺了！" : result.stonesDelta === 0 ? "不賺不虧" : "虧了"}
+            </p>
+            <p className={`font-display mt-1 text-2xl font-black ${result.stonesDelta >= 0 ? "text-[var(--jade)]" : "text-[#ff9a8a]"}`}>
+              {result.stonesDelta >= 0 ? "+" : "−"}💎 <AnimatedNumber value={Math.abs(result.stonesDelta)} durationMs={900} />
+            </p>
+            <p className="crowd-in mt-3 w-full rounded-2xl border border-[rgba(63,216,199,0.5)] bg-[rgba(63,216,199,0.08)] px-4 py-4 text-center text-sm leading-relaxed text-[#c9f5ee]">
+              {result.message}
+            </p>
+            <button type="button" onClick={() => props.onClose(true)} aria-label="離開賭石攤接劇情"
+              className="font-display mt-5 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)]">
+              接劇情 →
+            </button>
+          </>
+        )}
+        {props.settling && <p className="mt-4 text-sm text-[var(--dim)]">🪨 結算中…</p>}
+      </div>
+      {debut && <DebutOverlay debut={debut} onClose={() => setDebut(null)} />}
+    </div>
+  );
+}
+
+// 專屬被動寶物登場：3-4 秒分段演出——暗場寂靜→光柱降臨→圖案現形→名稱逐字→印章蓋下
+function DebutOverlay(props: { debut: Debut; onClose: () => void }) {
+  const { debut } = props;
+  const style = RARITY_STYLE[debut.rarity] ?? RARITY_STYLE["寶品"] as { text: string; border: string; bg: string };
+  const icon = EXCLUSIVE_CATALOG.find((c) => c.name === debut.name)?.icon ?? "✨";
+  // stage 0 暗場 / 1 光柱 / 2 圖案+射線 / 3 名稱逐字 / 4 印章+被動面板+按鈕
+  const [stage, setStage] = useState(0);
+  const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    sfx.heartbeat();
+    const schedule: [number, number, () => void][] = [
+      [900, 1, () => { sfx.charge(0.8); }],
+      [1700, 2, () => { sfx.fanfare(); vibrate([40, 40, 90]); }],
+      [2400, 3, () => { sfx.reveal(); }],
+      [3200, 4, () => { sfx.stamp(); vibrate(70); }],
+    ];
+    timersRef.current = schedule.map(([ms, next, sound]) =>
+      window.setTimeout(() => { setStage(next); sound(); }, ms));
+    return () => timersRef.current.forEach((t) => window.clearTimeout(t));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const skip = () => {
+    timersRef.current.forEach((t) => window.clearTimeout(t));
+    setStage(4);
+  };
+
+  return (
+    <div data-sfx-zone="custom" className="fixed inset-0 z-[80] overflow-hidden bg-[rgba(4,3,0,0.97)] backdrop-blur-sm"
+      role="dialog" aria-modal="true" aria-label={`專屬被動寶物登場：${debut.name}`}>
+      {stage >= 1 && (
+        <div className="debut-pillar pointer-events-none absolute left-1/2 top-0 h-full w-40 -translate-x-1/2"
+          style={{ background: `linear-gradient(to bottom, ${style.text}00, ${style.text}55 30%, ${style.text}88 55%, ${style.text}00)` }}
+          aria-hidden />
+      )}
+      {stage >= 2 && (
+        <>
+          <div className="gold-flash pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(255,215,94,0.75),transparent_65%)]" aria-hidden />
+          <div className="debut-rays pointer-events-none absolute left-1/2 top-1/2 h-[140vmax] w-[140vmax] -translate-x-1/2 -translate-y-1/2 opacity-25"
+            style={{ background: `repeating-conic-gradient(from 0deg, ${style.text}55 0deg 6deg, transparent 6deg 18deg)` }} aria-hidden />
+          {[0, 1, 2].map((i) => (
+            <div key={i} aria-hidden
+              className="aura-ring pointer-events-none absolute left-1/2 top-1/2 h-64 w-64 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
+              style={{ borderColor: style.text, animationDelay: `${i * 0.3}s` }} />
+          ))}
+        </>
+      )}
+      <div className={`relative mx-auto flex min-h-full w-full max-w-md flex-col items-center justify-center [&>*]:shrink-0 px-6 pt-10 pb-safe-offset-28 ${stage === 2 ? "screen-shake" : ""}`}>
+        {stage === 0 && (
+          <p className="animate-pulse text-center text-sm tracking-[0.5em] text-[var(--dim)]" role="status">
+            全 場 寂 靜 …
+          </p>
+        )}
+        {stage >= 1 && (
+          <p className="crowd-in rounded-full bg-[rgba(255,200,60,0.2)] px-3 py-1 text-xs font-black tracking-[0.3em] text-[#ffd75e]">
+            ✦ {debut.source}・專屬被動寶物 ✦
+          </p>
+        )}
+        {stage >= 2 && (
+          <p className="debut-burst mt-5 text-[7rem] leading-none" style={{ filter: `drop-shadow(0 0 42px ${style.text})` }} aria-hidden>{icon}</p>
+        )}
+        {stage >= 3 && (
+          <>
+            <p className="mt-3 text-sm tracking-[0.4em]" style={{ color: style.text }}>{debut.rarity}・{debut.type}</p>
+            <p className="font-display mt-1 whitespace-nowrap text-center text-[clamp(2rem,11vw,3rem)] font-black leading-tight" style={{ color: style.text, textShadow: `0 0 36px ${style.text}` }}
+              aria-label={debut.name}>
+              {[...debut.name].map((ch, i) => (
+                <span key={i} className="debut-char inline-block" style={{ animationDelay: `${i * 0.13}s` }} aria-hidden>{ch}</span>
+              ))}
+            </p>
+            <p className="crowd-in mt-3 max-w-sm text-center text-sm leading-relaxed text-[var(--dim)]">{debut.desc}</p>
+          </>
+        )}
+        {stage >= 4 && (
+          <>
+            <div className="jade-frame crowd-in relative mt-5 w-full rounded-2xl bg-[rgba(63,216,199,0.08)] px-4 py-3.5 text-center">
+              <span className="debut-stamp absolute -right-2 -top-4 rotate-12 rounded-md border-2 border-[#e04a3a] px-2 py-0.5 text-sm font-black tracking-widest text-[#ff9a8a]"
+                aria-hidden>永久生效</span>
+              <p className="text-[11px] tracking-[0.35em] text-[var(--jade)]">被 動 技 能・永 久 生 效</p>
+              <p className="font-display mt-1 text-2xl font-black text-[var(--jade)]">
+                {debut.passiveLabel}{debut.strength < 1 ? "（搶奪半效）" : ""}
+              </p>
+              <p className="mt-1 text-xs text-[var(--dim)]">不佔背包・不用使用・唯一不可重複</p>
+            </div>
+            <p className="mt-3 text-sm text-[#ffe9a8]">🏆 寶物收集 {debut.collected}/{debut.total}{debut.isNew ? "・新收集！" : ""}</p>
+            <button type="button" onClick={() => { sfx.coin(); props.onClose(); }} aria-label="收下被動寶物"
+              className="font-display mt-6 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_32px_rgba(232,182,76,0.5)]">
+              收下，永久生效
+            </button>
+          </>
+        )}
+        {stage < 4 && (
+          <button type="button" onClick={skip} aria-label="跳過寶物登場演出"
+            className="absolute bottom-safe-offset-24 right-5 rounded-full border border-[var(--border)] px-4 py-2 text-xs text-[var(--dim)]">
+            跳過演出
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -2878,7 +4069,7 @@ function EndingScreen(props: {
           ))}
         </div>
         <button type="button" onClick={() => props.onInherit(chosen)}
-          className="font-display mt-3 w-full rounded-xl bg-[var(--accent)] py-4 text-lg font-black tracking-widest text-[var(--on-accent)]">
+          className="font-display mt-3 w-full rounded-xl bg-[var(--accent)] py-4 text-lg font-black leading-normal tracking-widest text-[var(--on-accent)]">
           帶著「{chosen}」重開新局
         </button>
         <button type="button" onClick={props.onFresh}

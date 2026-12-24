@@ -8,22 +8,27 @@ import { desc, eq } from "drizzle-orm";
 import * as schema from "./schema";
 
 // ---------- 常數 ----------
-export const REALMS = ["煉氣", "築基", "金丹", "元嬰", "化神", "煉虛", "合體", "大乘", "渡劫"] as const;
-// 每大境界九層，81 層長線：約每 2-3 集突破一層，數百集才飛升
+export const REALMS = ["煉氣", "築基", "金丹", "元嬰", "化神", "煉虛", "合體", "大乘", "渡劫",
+"真仙", "金仙", "太乙", "大羅", "準聖", "聖人", "天道"] as const;
+// 每大境界九層；渡劫九層後飛升仙界篇（真仙→…→天道），天道之後以重天無限疊，永不完結
 export const LAYERS = 9;
-// 境界節奏（用戶定案）：小突破一集 1-3 層看機緣（劇情事件/丹藥/靈根倍率），不降速；
+// 境界節奏（用戶定案 2026-12-25）：煉氣期小突破一集 1-3 層；築基後一階一階
+// 穩步升，每集只升 1 層，唯機緣事件（拍賣奪寶/賭石大漲/渡劫完美/因果造化）
+// 才放行連破跳階 2-3 層——跳三階太快，機緣才配跳階。
 // 每小層門檻 240，每集修為增量 270~720（封頂 720 保證最多連破 3 小層）。
 // 跨大境界不直接突破，先觸發雷劫考驗：描述越來越兇險，但一定會突破。
 // 丹藥修為先入修為池（cultivationPool），戰前準備狂抽嗑丹不直接破境、
-// 不跳過築基三關等考驗；只在推進劇情結算時依每集 1-3 層封頂釋放，
-// 溢出留池下集繼續，靈根倍率同理只放大入池量、不加速跳境。
+// 不跳過築基三關等考驗；只在推進劇情結算時依本集層數封頂釋放（築基後平常
+// 只放 1 層的量、機緣集才放 2-3 層），溢出留池蓄勢，靈根倍率只放大入池量。
 export const CULT_THRESHOLD = 240;
 const MAX_CULT_PER_EPISODE = 720;
 const MAX_CULT_PER_PILL = 220;
 export const LAYER_NAMES = ["一", "二", "三", "四", "五", "六", "七", "八", "九"] as const;
 // 舞台與敵人隨大境界階梯膨脹：村→宗門→郡城→州府→上界→仙界→諸天→戰天道→戰虛空
-export const STAGE_MAP = ["山村外門", "宗門", "郡城", "州府", "上界", "仙界", "諸天萬界", "天道戰場", "虛空之巔"] as const;
-export const ENEMY_TIER = ["同門天驕", "宗門長老", "郡城世家", "州府霸主", "上界聖子", "仙界仙君", "諸天至尊", "天道化身", "法則與虛空本身"] as const;
+export const STAGE_MAP = ["山村外門", "宗門", "郡城", "州府", "上界", "仙界", "諸天萬界", "天道戰場", "虛空之巔",
+"仙界飛昇台", "仙域", "太乙仙域", "大羅天", "混沌海", "聖人道場", "天道源頭"] as const;
+export const ENEMY_TIER = ["同門天驕", "宗門長老", "郡城世家", "州府霸主", "上界聖子", "仙界仙君", "諸天至尊", "天道化身", "法則與虛空本身",
+"仙界天驕", "金仙世家", "太乙仙君", "大羅金仙", "準聖大能", "聖人門徒", "天道意志"] as const;
 export const ORIGINS = [
 "雜靈根外門弟子",
 "退婚贅婿",
@@ -68,12 +73,13 @@ const POOL_WEIGHTS_BY_MAJOR: Record<Rarity, number>[] = [
 
 // ---------- 道具設計分類 ----------
 // 唯一道具：仙品/神品/體質全域唯一，已擁有再獲得轉化為成長（不堆疊 x2）
-// 耐久道具：法寶/功法/靈寵祭出扣耐久，歸零損毀（可修復）；重複獲得＝補滿耐久＋等級+1
+// 耐久道具：法寶/功法/靈寵祭出扣耐久，歸零「損壞待修」不消失（等級保留、戰力暫不生效，背包花靈石修回滿，費用隨品級）；重複獲得＝補滿耐久＋等級+1
 // 靈根：消耗/融合道具，抽到自動融合升級主角靈根，常駐生效、不進背包
 // 消耗品：丹藥自動服用（分經驗餵靈寵）、符籙一次性堆疊、凡品自動分解
 const DURABLE_TYPES = ["法寶", "功法", "靈寵"];
 const MAX_DURABILITY: Record<Rarity, number> = { 凡品: 0, 靈品: 3, 寶品: 5, 仙品: 10, 神品: 20};
-const REPAIR_COST: Record<Rarity, number> = { 凡品: 10, 靈品: 20, 寶品: 60, 仙品: 160, 神品: 400};
+// 修復費/點（隨品級，另乘境界倍率）：神品全修約兩集劇情靈石收入，不至於修不起 +10
+const REPAIR_COST: Record<Rarity, number> = { 凡品: 5, 靈品: 10, 寶品: 30, 仙品: 80, 神品: 200};
 const ROOT_TIERS = [
 { name: "雜靈根", mult: 1, need: 3},
 { name: "真靈根", mult: 1.3, need: 5},
@@ -88,6 +94,9 @@ const ROOT_NAME_TIER: Record<string, number> = {
 const ROOT_ESSENCE: Record<Rarity, number> = { 凡品: 0, 靈品: 1, 寶品: 3, 仙品: 8, 神品: 20};
 const isSpiritRoot = (name: string) => name.includes("靈根");
 const isDurable = (type: string) => DURABLE_TYPES.includes(type);
+// 損壞待修：耐久歸零不刪除，+10 滿級也一樣；修復前不能祭出、戰力不計
+const isBroken = (i: { type: string; durability: number; maxDurability: number }) =>
+isDurable(i.type) && i.maxDurability > 0 && i.durability <= 0;
 const isUnique = (def: { type: string; rarity: string}) =>
 def.rarity === "仙品" || def.rarity === "神品" || def.type === "體質";
 // 成長屬性：遞減成長、等級封頂 +10。倍率 = 1 + 2.2×(1 − 0.86^level)，
@@ -102,16 +111,16 @@ interface CardDef { name: string; type: ItemType; rarity: Rarity; desc: string}
 const CARD_POOL: CardDef[] = [
 // 凡品：保底也有用——全是即時入帳的消耗品，不囤背包、不丟人
 { name: "靈石袋", type: "消耗品", rarity: "凡品", desc: "打開就是靈石，自動入帳。"},
-{ name: "修為丹", type: "丹藥", rarity: "凡品", desc: "自動服用，修為入池，推進劇情時釋放。"},
-{ name: "靈果", type: "消耗品", rarity: "凡品", desc: "自動服用，修為入池、氣血回復。抽卡券不進獎池，只由任務與劇情獎勵領取。"},
-{ name: "聚氣丹", type: "丹藥", rarity: "凡品", desc: "自動服用，修為入池精進。"},
-{ name: "回氣丹", type: "丹藥", rarity: "凡品", desc: "自動服用，回復氣血，修為入池。"},
+{ name: "修為丹", type: "丹藥", rarity: "凡品", desc: "自動服用。"},
+{ name: "靈果", type: "消耗品", rarity: "凡品", desc: "自動服用，修為精進、氣血回復。"},
+{ name: "聚氣丹", type: "丹藥", rarity: "凡品", desc: "自動服用，修為精進。"},
+{ name: "回氣丹", type: "丹藥", rarity: "凡品", desc: "自動服用，回復氣血、修為精進。"},
 { name: "爆裂符", type: "符籙", rarity: "凡品", desc: "戰前準備貼出去就炸，打臉加成。"},
 // 靈品（靈寵不低於寶品，低階小獸不進池）
 { name: "青元劍訣", type: "功法", rarity: "靈品", desc: "劍氣青碧，同階難敵。"},
 { name: "玄鐵飛劍", type: "法寶", rarity: "靈品", desc: "可御劍飛行，帥氣拉滿。"},
-{ name: "築基丹", type: "丹藥", rarity: "靈品", desc: "自動服用，修為大漲入池。"},
-{ name: "培元丹", type: "丹藥", rarity: "靈品", desc: "自動服用，固本培元，修為入池。"},
+{ name: "築基丹", type: "丹藥", rarity: "靈品", desc: "自動服用，修為大漲。"},
+{ name: "培元丹", type: "丹藥", rarity: "靈品", desc: "自動服用，固本培元。"},
 { name: "火靈根", type: "體質", rarity: "靈品", desc: "火系術法威力大增。"},
 { name: "寒玉佩", type: "法寶", rarity: "靈品", desc: "清心寧神，防走火入魔。"},
 { name: "疾風步", type: "功法", rarity: "靈品", desc: "跑得快，活得久。"},
@@ -119,17 +128,17 @@ const CARD_POOL: CardDef[] = [
 // 寶品
 { name: "九轉玄功殘篇", type: "功法", rarity: "寶品", desc: "肉身成聖之路的開端。"},
 { name: "紫金葫蘆", type: "法寶", rarity: "寶品", desc: "叫你一聲，你敢答應嗎？"},
-{ name: "結金丹", type: "丹藥", rarity: "寶品", desc: "自動服用，修為狂飆入池。"},
+{ name: "結金丹", type: "丹藥", rarity: "寶品", desc: "自動服用，修為狂飆。"},
 { name: "雷紋豹", type: "靈寵", rarity: "寶品", desc: "快如閃電，吼聲帶雷，戰力加成。"},
 { name: "青鸞幼鳥", type: "靈寵", rarity: "寶品", desc: "祥瑞青鸞，御風而行，戰力加成。"},
 { name: "天靈根", type: "體質", rarity: "寶品", desc: "修煉速度是常人數倍。"},
 { name: "聚寶盆（仿）", type: "法寶", rarity: "寶品", desc: "每日複製少許靈石，細水長流。"},
-{ name: "洗髓丹", type: "丹藥", rarity: "寶品", desc: "自動服用，洗經伐髓，修為入池。"},
+{ name: "洗髓丹", type: "丹藥", rarity: "寶品", desc: "自動服用，洗經伐髓。"},
 { name: "大衍神訣", type: "功法", rarity: "寶品", desc: "神識強大，料敵先機。"},
 // 仙品
 { name: "太上忘情錄", type: "功法", rarity: "仙品", desc: "太上忘情，近乎道。"},
 { name: "誅仙劍胚", type: "法寶", rarity: "仙品", desc: "殺伐之氣沖霄，未成形已令群仙膽寒。"},
-{ name: "九轉還魂丹", type: "丹藥", rarity: "仙品", desc: "自動服用，修為入池與氣血大補。"},
+{ name: "九轉還魂丹", type: "丹藥", rarity: "仙品", desc: "自動服用，修為與氣血大補。"},
 { name: "麒麟幼獸", type: "靈寵", rarity: "仙品", desc: "祥瑞之獸，氣運加身，戰力大增。"},
 { name: "混沌靈根", type: "體質", rarity: "仙品", desc: "五行俱全，萬法皆通——雜靈根的終極形態。"},
 { name: "山河社稷圖", type: "法寶", rarity: "仙品", desc: "圖中自成一界，種田修煉兩不誤。"},
@@ -150,12 +159,14 @@ durability: z.number().default(0), maxDurability: z.number().default(0), // 法�
 exp: z.number().default(0), // 靈寵經驗（自動服丹分食）
 autoUsed: z.boolean().default(false), autoEffect: z.string().default(""),
 autoKind: z.string().default(""), // use=自動服用 decompose=凡品分解 fuse=靈根融合 convert=已擁有轉化成長
+source: z.string().default(""), // 來源標籤（拍賣會限定/賭石限定，抽卡池抽不到）
 });
 const completedTaskSchema = z.object({
 id: z.string(), title: z.string(), rewardTickets: z.number(), rewardStones: z.number(), turn: z.number(),
 });
 const optionSchema = z.object({
 label: z.string(), style: z.string(), risk: z.string(), rewardHint: z.string(),
+karmaHint: z.string().default(""), // 因果預告小字（程式判定，零生成）：長期傾向＋可能埋下的具體因果
 });
 // AI 每集依劇情鉤子生成的具體選項（名稱/爽點/獎勵各異，風格標籤由伺服器依序賦予）
 // 上限刻意放寬：驗證失敗會讓推演整段重跑（35 秒變 70 秒的元兇），
@@ -224,7 +235,11 @@ const stateSchema = z.object({
 name: z.string(), origin: z.string(), systemType: z.string(),
 inheritedTalent: z.string().nullable(),
 realmIdx: z.number(), cultivation: z.number(),
-cultivationPool: z.number().default(0), // 修為池：丹藥修為先入池，推進劇情結算時依每集 1-3 層封頂釋放
+cultivationPool: z.number().default(0), // 修為池：丹藥修為先入池蓄勢，推進劇情結算時依本集層數封頂釋放（築基後平常 1 層、機緣集 2-3 層）
+// 機緣跳階待兌現：拍賣奪寶/賭石大漲後蓄勢，下一集推進時放行連破 2-3 層（築基後才有意義，煉氣本就 1-3 層不發）
+pendingLeap: z.object({
+layers: z.number(), reason: z.string(), createdTurn: z.number(),
+}).nullable().default(null),
 layerVersion: z.number().default(1),
 spiritStones: z.number(), luck: z.number(), reputation: z.number(),
 hp: z.number(), maxHp: z.number(), age: z.number(), lifespanLeft: z.number(),
@@ -235,13 +250,14 @@ route: z.string().default("正派"),
 sect: z.string().nullable().default("青雲宗"),
 demonMight: z.number().default(0),
 pendingFortune: z.boolean().default(false),
+ascensionChoicePending: z.boolean().default(false), // 飛升/登天道時給選擇：繼續仙界篇或重生繼承，不強制結束
 nextFortuneTurn: z.number().default(4),
 autoUseConsumables: z.boolean().default(true),
 spiritRoot: z.object({ tier: z.number(), essence: z.number()}).default({ tier: 0, essence: 0}),
 autoDecomposeNotice: z.string().default(""),
 completedTasks: z.array(completedTaskSchema).default([]),
 ageRemainderMonths: z.number().default(0), // 年齡的零頭月數，跨集累積滿 12 進一歲
-episodeRealmCap: z.number().nullable().default(null), // 本集小層突破上限（起始境界+3），集外為 null
+episodeRealmCap: z.number().nullable().default(null), // 本集小層突破上限（起始境界+本集可升層數），集外為 null
 pendingTribulation: pendingTribulationSchema.nullable().default(null),
 lastTribulation: lastTribulationSchema.nullable().default(null),
 powerBonusPct: z.number().default(0), // 硬扛雷劫等累積的永久戰力加成 %
@@ -288,6 +304,52 @@ prologue: z.string().default(""),
 prologueTitle: z.string().default(""),
 openingReady: z.boolean().default(true),
 openingGenMs: z.number().default(0),
+// 機緣互動：拍賣會排程＋專屬被動收集＋原型統計
+protoAuction: z.object({
+eventTurn: z.number(), threshold: z.number(),
+itemName: z.string(), itemType: z.string(), rarity: z.string(), desc: z.string(),
+}).nullable().default(null),
+protoCollection: z.array(z.object({ name: z.string(), strength: z.number().default(1) })).default([]), // 已收集被動寶物（strength: 1=完整，0.5=搶奪半效）
+protoStats: z.object({
+auctions: z.number().default(0), auctionWins: z.number().default(0),
+stonesPlayed: z.number().default(0), stoneWins: z.number().default(0),
+}).default({ auctions: 0, auctionWins: 0, stonesPlayed: 0, stoneWins: 0 }),
+lastStoneTurn: z.number().default(-1), // 賭石攤每集換新石：同一集只能切一塊，推進劇情才刷新
+nextStoneTurn: z.number().default(0), // 坊市集排程：推進到該集時劇情觸發進賭石攤（0=舊存檔待遷移）
+// 機緣結算承接：拍賣/賭石結果注入下一集劇情（生成時進提示詞；緩衝集已備好則顯示時模板插入，不清緩衝）
+protoEcho: z.object({
+kind: z.string(), text: z.string(), createdTurn: z.number(),
+injected: z.boolean().default(false),
+}).nullable().default(null),
+// 上次機緣前後對照（靈石/戰力/被動），機緣頁與劇情頁顯示效果，不再玩完無感
+protoLastResult: z.object({
+kind: z.string(), title: z.string(), detail: z.string(),
+beforeStones: z.number(), afterStones: z.number(),
+beforePower: z.number(), afterPower: z.number(),
+passiveLabel: z.string().default(""), turn: z.number(),
+}).nullable().default(null),
+// 被動寶物累計貢獻（每集結算時把被動多給的修為/靈石/聲望記帳）
+protoContribution: z.object({
+cult: z.number().default(0), stones: z.number().default(0),
+rep: z.number().default(0), episodes: z.number().default(0),
+}).default({ cult: 0, stones: 0, rep: 0, episodes: 0 }),
+// 現身份稱號＋情報落後：稱號隨路線/宗門/大境界更新；變更後 2 集內對手可誤稱舊身份
+// 並在交鋒後驚覺（情報未傳開），之後強制新身份、消毒攔截舊稱號，不清預生成緩衝
+identityTitle: z.string().default(""),
+identityPrevTitle: z.string().default(""),
+identityChangedTurn: z.number().default(0),
+// 因果標籤系統：傾向值長期累積（善緣/仇家/威名/機緣/狠辣五軸壓縮，不逐事記帳）
+// ＋具體事件標籤（5 集內必觸發因果事件或交代失效）。全程式判定，零額外生成。
+karma: z.object({
+benevolence: z.number().default(0), enmity: z.number().default(0),
+fame: z.number().default(0), fortune: z.number().default(0), ruthless: z.number().default(0),
+}).default({ benevolence: 0, enmity: 0, fame: 0, fortune: 0, ruthless: 0 }),
+karmaTags: z.array(z.object({
+id: z.string(), kind: z.string(), text: z.string(),
+createdTurn: z.number(), dueTurn: z.number(),
+status: z.enum(["pending", "triggered", "expired"]).default("pending"),
+resolvedTurn: z.number().default(0),
+})).default([]),
 status: z.enum(["playing", "dead", "ascended"]),
 ending: z.string().nullable(),
 achievements: z.array(z.string()),
@@ -311,23 +373,26 @@ const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.le
 let uidCounter = 0;
 const uid = () => `${Date.now().toString(36)}-${(uidCounter++).toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 
-function realmName(idx: number): string {
-if (idx >= REALMS.length * LAYERS) return "飛升成仙";
-const r = REALMS[Math.floor(idx / LAYERS)]?? "煉氣";
-const s = LAYER_NAMES[idx % LAYERS]?? "一";
-return `${r}${s}層`;
+// 大境界名（無上限）：天道之後天道二重天、三重天…無限疊
+function realmMajorName(major: number): string {
+if (major < REALMS.length) return REALMS[major] ?? "煉氣";
+return `天道${major - REALMS.length + 2}重天`;
 }
-const majorOf = (idx: number) => Math.min(REALMS.length - 1, Math.floor(idx / LAYERS));
+function realmName(idx: number): string {
+const s = LAYER_NAMES[idx % LAYERS]?? "一";
+return `${realmMajorName(Math.floor(idx / LAYERS))}${s}層`;
+}
+const majorOf = (idx: number) => Math.floor(idx / LAYERS);
 // 劇情提示詞只給大境界不給小層數（B 打底）：預生成緩衝集在突破前生成，
 // 精確層數顯示時必舊成破綻；大境界一集內不變，模糊修為描述對時差免疫。
 // 精確境界只出現在程式結算/章節標題，不經模型。
 function majorRealmName(idx: number): string {
-if (idx >= REALMS.length * LAYERS) return "飛升成仙";
-return `${REALMS[majorOf(idx)] ?? "煉氣"}期`;
+const name = realmMajorName(majorOf(idx));
+return name.includes("重天") ? name : `${name}期`;
 }
 // 程式端消毒（零生成成本、百分百生效）：模型若仍寫出精確層數，規則替換成
 // 大境界/模糊說法。宿敵集信息差（低估一境→驚覺真境界）只涉大境界，不受影響。
-const REALM_WORDS = "煉氣|練氣|築基|金丹|元嬰|化神|煉虛|合體|大乘|渡劫";
+const REALM_WORDS = "煉氣|練氣|築基|金丹|元嬰|化神|煉虛|合體|大乘|渡劫|真仙|金仙|太乙|大羅|準聖|聖人|天道";
 function sanitizeRealmText(text: string): string {
 return text
 .replace(new RegExp(`(${REALM_WORDS})[一二三四五六七八九十\\d]+層`, "g"),
@@ -335,8 +400,8 @@ return text
 .replace(/[一二三四五六七八九十\d]+層修為/g, "深厚修為")
 .replace(/第[一二三四五六七八九十\d]+層/g, "更高境界");
 }
-const stageOf = (idx: number) => STAGE_MAP[majorOf(idx)]?? "山村外門";
-const enemyOf = (idx: number) => ENEMY_TIER[majorOf(idx)]?? "同門天驕";
+const stageOf = (idx: number) => STAGE_MAP[majorOf(idx)] ?? `${realmMajorName(majorOf(idx))}源頭`;
+const enemyOf = (idx: number) => ENEMY_TIER[majorOf(idx)] ?? "天道意志";
 function stageFor(state: GameState): string {
 if (state.route === "未定" && !state.sect) return majorOf(state.realmIdx) === 0 ? "村莊" : stageOf(state.realmIdx);
 if (state.sect) return `${state.sect}・${stageOf(state.realmIdx)}`;
@@ -346,6 +411,81 @@ function enemyFor(state: GameState): string {
 if (state.route === "未定" && !state.sect && majorOf(state.realmIdx) === 0) return "村霸、地主與退婚家";
 if (state.route === "魔修") return "正派追殺者與魔道同門";
 return enemyOf(state.realmIdx);
+}
+
+// ---------- 現身份稱號＋情報落後機制 ----------
+// 出身只在前 3 集進提示詞；之後對手認的是現身份（宗門職位/魔道位階/散修名號，
+// 隨大境界升格）。身份變更不清除預生成緩衝：變更後 2 集內允許對手誤稱舊身份
+// 開場、交鋒後驚覺「情報未傳開」——時差變劇情；第 3 集起強制新身份，
+// 消毒層把殘留舊稱號直接換成現身份，零等待、零重生。
+const ORTHODOX_RANKS = ["外門弟子", "內門弟子", "核心弟子", "長老", "太上長老", "老祖", "鎮宗老祖", "傳說老祖", "近仙老祖",
+"飛昇仙人", "金仙老祖", "太乙仙尊", "大羅仙尊", "準聖", "聖人", "天道主宰"] as const;
+const DEMON_RANKS = ["魔修弟子", "魔修執事", "魔修護法", "長老", "太上長老", "魔尊", "鎮宗魔尊", "傳說魔尊", "近仙魔尊",
+"飛昇魔仙", "金仙魔尊", "太乙魔尊", "大羅魔尊", "準聖魔尊", "魔道聖人", "天道魔主"] as const;
+const WANDER_RANKS = ["散修", "散修高手", "一方散修大能", "散修老怪", "散修巨擘", "上界散修大能", "仙界散修大能", "諸天散修至尊", "近仙散修",
+"飛昇散仙", "金仙散修", "太乙散仙", "大羅散仙", "準聖散修", "散修聖人", "天道散人"] as const;
+function deriveIdentityTitle(state: GameState): string {
+const major = majorOf(state.realmIdx);
+if (state.route === "未定") return major === 0 ? state.origin : `${stageOf(state.realmIdx)}散修`;
+if (major >= REALMS.length) return `${realmMajorName(major)}主宰`;
+if (state.route === "魔修") return major >= 9 ? (DEMON_RANKS[major] ?? "魔尊") : `${state.sect ?? "魔道"}${DEMON_RANKS[major] ?? "長老"}`;
+if (state.route === "散修") return WANDER_RANKS[major] ?? "散修大能";
+return major >= 9 ? (ORTHODOX_RANKS[major] ?? "仙尊") : `${state.sect ?? "宗門"}${ORTHODOX_RANKS[major] ?? "長老"}`;
+}
+function syncIdentity(state: GameState): void {
+const next = deriveIdentityTitle(state);
+if (!state.identityTitle) {
+// 舊存檔首次補稱號：已過前 3 集者，舊身份＝開局出身，情報落後窗口從現在起算 2 集
+state.identityTitle = next;
+if (state.turn > 3 && next !== state.origin) {
+state.identityPrevTitle = state.origin;
+state.identityChangedTurn = state.turn;
+}
+return;
+}
+if (next !== state.identityTitle) {
+state.identityPrevTitle = state.identityTitle;
+state.identityChangedTurn = state.turn;
+state.identityTitle = next;
+}
+}
+const identityLagActive = (state: GameState, targetTurn: number): boolean =>
+Boolean(state.identityPrevTitle && state.identityPrevTitle !== state.identityTitle
+&& targetTurn - state.identityChangedTurn <= 2);
+// 嘲諷素材輪替（依集數決定，預生成與緩衝集不撞）：路線/戰績/宿敵/舞台/鎮包之寶，
+// 不再只會拿開局出身羞辱——稱號會升格，嘲諷也要換梗。
+function mockeryMaterial(state: GameState, targetTurn: number): string {
+const best = [...state.inventory].sort((a, b) => effPower(b) - effPower(a))[0];
+const pool = [
+state.route === "魔修" ? "魔修路線招來的正派仇視"
+: state.route === "散修" ? "散修無靠山的處境"
+: state.sect ? `${state.sect}內部的派系排擠` : "尚未拜入宗門的尷尬",
+`近期戰績（已當眾打臉${state.faceSlaps}次、${state.route === "魔修" ? `魔威${state.demonMight}` : `聲望${state.reputation}`}）`,
+state.rival ? `與宿敵「${state.rival.name}」的舊怨` : "江湖上樹立的仇家",
+`在「${stageFor(state)}」的勢力地位`,
+best ? `鎮包之寶「${best.name}」引來的覬覦` : "身懷機緣引來的覬覦",
+];
+return pool[targetTurn % pool.length] ?? pool[0] as string;
+}
+function identityBrief(state: GameState, targetTurn: number): string {
+syncIdentity(state);
+const title = state.identityTitle;
+if (targetTurn <= 3) return `出身「${state.origin}」，現身份「${title}」`;
+if (identityLagActive(state, targetTurn)) {
+return `現身份「${title}」（情報未傳開：對手開場可誤稱舊身份「${state.identityPrevTitle}」嘲諷，交鋒後必須驚覺現身份、情報有誤；嘲諷素材用${mockeryMaterial(state, targetTurn)}，勿再提更早的出身）`;
+}
+const stale = state.identityPrevTitle || state.origin;
+return `現身份「${title}」（情報已傳開：禁止稱主角為「${stale}」、禁止提開局出身，對手認現身份；嘲諷素材本集用${mockeryMaterial(state, targetTurn)}）`;
+}
+// 消毒攔截：情報落後期滿後，緩衝集/模型殘留的舊稱號直接換成現身份
+function sanitizeIdentityText(text: string, state: GameState, targetTurn: number): string {
+if (targetTurn <= 3 || identityLagActive(state, targetTurn)) return text;
+const title = state.identityTitle || deriveIdentityTitle(state);
+let out = text;
+for (const old of [state.identityPrevTitle, state.origin]) {
+if (old && old !== title) out = out.split(old).join(title);
+}
+return out;
 }
 
 // ---------- 小丑宿敵 ----------
@@ -415,7 +555,7 @@ faceSlaps: 0, aidTier: 0, nextAid: def.aids[0] ?? "獨自前來",
 mood: "輕蔑",
 // 換代新宿敵下集立刻登場（舊版等 3-5 集，玩家只聞其名不見其人）；
 // 開局宿敵第一集登場，nextReturnTurn 是之後的回歸排程
-nextReturnTurn: generation > 1 ? state.turn + 1 : state.turn + rand(3, 5), lastReturnTurn: 0,
+nextReturnTurn: generation > 1 ? state.turn + 1 : state.turn + rand(2, 3), lastReturnTurn: 0,
 generation, lastInterval: 0, status: "active", boostReason: "",
 };
 }
@@ -442,7 +582,7 @@ RIVAL_BOOST_REASONS[(state.turn + (state.rival?.faceSlaps ?? 0)) % RIVAL_BOOST_R
 // 主角大境界越過她舞台上限就在下次結算退場換代，新宿敵下集登場。
 function rivalStageMaxMajor(archetype: string): number {
 if (archetype === "上界聖女") return 4; // 化神為止，煉虛入上界換仙界仙子
-if (archetype === "仙界仙子") return 6; // 合體為止，大乘起換代
+if (archetype === "仙界仙子") return 15; // 仙界篇全程（真仙→天道），靠打臉次數換代新仙子
 return 2; // 宗門/家族舞台：金丹為止，元嬰起換上界聖女
 }
 // 混合弧線：接近（初登場）→落後追趕（同舞台速成虛浮）→絕望（舞台升級前
@@ -464,7 +604,7 @@ if (rival.faceSlaps >= 1) return "不甘";
 return "輕蔑";
 }
 // 宿敵本集出場的提示詞注入（固定同一人）：羞辱→外援加碼→被打臉→望背影收束
-function rivalInstruction(state: GameState, first: boolean): string {
+function rivalInstruction(state: GameState, first: boolean, targetTurn: number = state.turn + 1): string {
 const r = state.rival;
 if (!r) return "";
 const moodLine = r.faceSlaps === 0 ? "輕蔑羞辱主角"
@@ -475,7 +615,7 @@ const moodLine = r.faceSlaps === 0 ? "輕蔑羞辱主角"
 // 交鋒後驚覺真境界——預生成時差造成的舊境界由此變成劇情設計而非破綻。
 const heroMajor = majorOf(state.realmIdx);
 const underestimated = heroMajor > 0
-? `情報落後以為主角只是${REALMS[heroMajor - 1]}期，開場台詞照此低估嘲諷，交鋒後驚覺主角已是${REALMS[heroMajor]}期、情報有誤`
+? `情報落後以為主角只是${realmMajorName(heroMajor - 1)}期，開場台詞照此低估嘲諷，交鋒後驚覺主角已是${realmMajorName(heroMajor)}期、情報有誤`
 : "以為主角還是任人拿捏的廢柴，交鋒後驚覺這等修為深不可測";
 if (first) return `宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。她/他${moodLine}，主角覺醒當場打臉，她/他狼狽退場「你給我等著」，望主角背影咬牙。`;
 if (r.faceSlaps === 0) return `新宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。初登場自恃身份修為輕蔑羞辱主角，${underestimated}；交鋒被一招鎮壓打臉，她/他狼狽退場「你給我等著」，望主角背影咬牙。`;
@@ -483,10 +623,15 @@ if (isRivalFinalAppearance(state)) return `宿敵最後登場（勿換人）：�
 // 叫囂合理化：本人永遠慢主角約一個大境界，自知不敵不敢親自出手，
 // 敢放狠話全靠身後外援靠山（修為約與主角同境）撐場。
 const aidRealm = majorRealmName(Math.max(r.realmIdx, state.realmIdx - 3));
+const identityLine = targetTurn > 3 && identityLagActive(state, targetTurn)
+? `她/他情報未更新，開場誤稱主角舊身份「${state.identityPrevTitle}」，交鋒後驚覺主角已是「${state.identityTitle}」、消息還沒傳到她/他耳裡。`
+: targetTurn > 3
+? `她/他認主角現身份「${state.identityTitle}」，禁止再拿開局出身羞辱，嘲諷改用${mockeryMaterial(state, targetTurn)}。`
+: "";
 const boostText = r.boostReason
 ? `她/他靠「${r.boostReason}」速成至${majorRealmName(r.realmIdx)}，根基虛浮、戰力打折，主角一眼看穿，台詞點破這點。`
 : "";
-return `宿敵回歸（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}，永遠慢主角約一個大境界、已被打臉${r.faceSlaps}次，口頭禪「${r.catchphrase}」，${r.signature}。${boostText}她/他自知不敵不敢親自出手，只躲在外援「${r.nextAid}」（約${aidRealm}修為，是她/他敢叫囂的底氣）身後放狠話，${moodLine}；她/他與外援${underestimated}；外援囂張出手被一招鎮壓，她/他再被打臉，結尾一句望著主角背影望塵莫及。寫出她/他心態變化。`;
+return `宿敵回歸（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}，永遠慢主角約一個大境界、已被打臉${r.faceSlaps}次，口頭禪「${r.catchphrase}」，${r.signature}。${identityLine}${boostText}她/他自知不敵不敢親自出手，只躲在外援「${r.nextAid}」（約${aidRealm}修為，是她/他敢叫囂的底氣）身後放狠話，${moodLine}；她/他與外援${underestimated}；外援囂張出手被一招鎮壓，她/他再被打臉，結尾一句望著主角背影望塵莫及。寫出她/他心態變化。`;
 }
 // ---------- 開局序章（背景故事預設文本） ----------
 // 每種出身 5 篇內建文本隨機抽，只帶入主角名，宿敵用身分稱謂。序章是系統未覺醒的
@@ -742,7 +887,7 @@ const finalAppearance = isRivalFinalAppearance(state);
 r.faceSlaps += 1;
 r.lastReturnTurn = state.turn;
 const def = RIVAL_DEFS[r.archetype];
-r.aidTier = Math.min(r.faceSlaps, (def?.aids.length ?? 6) - 1);
+r.aidTier = Math.min(r.faceSlaps + (r.faceSlaps >= 3 ? 1 : 0), (def?.aids.length ?? 6) - 1); // 靠山升級加速
 r.nextAid = def?.aids[r.aidTier] ?? "更強的外援";
 // 宿敵也在苦修：每次回歸進一層，下限隨主角大境界緩升；目標差距浮動
 // （落後 4-13 層隨機，差幾層到一境多），境界只升不降、上限落後主角至少兩層。
@@ -757,29 +902,91 @@ r.realmIdx = Math.max(r.realmIdx, realmBefore);
 r.boostReason = r.realmIdx - realmBefore >= 3 ? rivalBoostReason(state) : "";
 r.realmIdx = Math.max(0, r.realmIdx);
 r.mood = finalAppearance ? "仰望" : rivalMoodFor(r, rivalGap(state));
-// 回歸節奏錯開：間隔 3-5 集隨機，但不與上次相同，避免固定週期刷臉
-const intervals = [3, 4, 5].filter((n) => n !== r.lastInterval);
-const interval = pick(intervals.length ? intervals : [3, 4, 5]);
+// 回歸節奏加密：約每 2 集出場打臉（2/3 交錯、2 為主），不與上次相同避免固定週期
+const intervals = [2, 2, 3].filter((n) => n !== r.lastInterval);
+const interval = pick(intervals.length ? intervals : [2, 3]);
 r.lastInterval = interval;
 r.nextReturnTurn = state.turn + interval;
 const gap = rivalGap(state);
-const gapWord = gap > 0 ? `落後你 ${gap} 層` : gap < 0 ? `暫領先你 ${-gap} 層` : "與你同層";
-let note = `🤡 宿敵「${r.name}」（${r.archetype}）第 ${r.faceSlaps} 次被打臉，${realmName(r.realmIdx)}，${gapWord}，心態：${r.mood}${r.boostReason ? `（靠「${r.boostReason}」速成，根基虛浮）` : ""}；下次約第 ${r.nextReturnTurn} 集帶「${r.nextAid}」回來`;
+let note = `🤡 宿敵「${r.name}」又被當眾打臉${r.boostReason ? "，速成的根基被你一眼看穿" : ""}，望著你的背影咬牙退場——她/他還會帶著更強的靠山回來送臉`;
 const stageOutgrown = majorOf(state.realmIdx) > rivalStageMaxMajor(r.archetype);
 if (gap >= 18 || r.faceSlaps >= 6 || stageOutgrown || finalAppearance) {
 // 徹底跟不上：轉為仰望者退場，換新舞台宿敵接棒刷臉
 state.pastRivals = [`${r.name}（${r.archetype}・被打臉 ${r.faceSlaps} 次・望塵莫及退場）`, ...state.pastRivals].slice(0, 6);
 const next = makeRival(state, r.generation + 1);
 state.rival = next;
-note += `。${stageOutgrown || finalAppearance ? "舞台已升級，她/他境界停滯、悔恨望塵莫及，跟不上新舞台" : "她/他徹底跟不上"}，望著你的背影退場；新舞台宿敵「${next.name}」（${next.archetype}）已盯上你，下集正式登場`;
+note = `🤡 宿敵「${r.name}」境界停滯、望塵莫及，悔恨交加黯然退場，此後只剩仰望；新宿敵「${next.name}」已盯上你`;
 }
 return note;
+}
+
+// ---------- 機緣互動原型：拍賣會排程 ----------
+// 提前兩集預告門檻讓玩家存錢；軟門檻：錢不夠也能進場，輸了走搶奪/安慰獎勵不卡主線。
+// 專屬寶物＝被動技能形態：抽卡池抽不到、不佔背包、不用使用，獲得即永久生效，
+// 唯一不可重複（已收集者不再出現在拍賣/賭石獎池）。搶奪到手效果減半。
+type PassiveKind = "power" | "cult" | "stones" | "rep" | "pity";
+interface ExclusiveDef {
+name: string; type: ItemType; rarity: Rarity; desc: string; source: string;
+passiveKind: PassiveKind; passiveValue: number; passiveLabel: string;
+}
+const AUCTION_EXCLUSIVE: ExclusiveDef[] = [
+{ name: "萬寶樓玲瓏塔", type: "法寶", rarity: "寶品", desc: "萬寶樓鎮樓之寶，塔影所至眾人仰望。", source: "拍賣會限定", passiveKind: "rep", passiveValue: 15, passiveLabel: "聲望收益 +15%" },
+{ name: "天機競拍令", type: "法寶", rarity: "寶品", desc: "持令者天機眷顧，機緣更易砸臉。", source: "拍賣會限定", passiveKind: "pity", passiveValue: 5, passiveLabel: "抽卡保底縮短 5 抽" },
+{ name: "落錘定音鼓", type: "法寶", rarity: "仙品", desc: "一錘定音，鼓聲震懾群雄。", source: "拍賣會限定", passiveKind: "power", passiveValue: 10, passiveLabel: "戰力 +10%" },
+{ name: "聚寶金蟾", type: "靈寵", rarity: "仙品", desc: "口銜銅錢，只進不出，財源滾滾。", source: "拍賣會限定", passiveKind: "stones", passiveValue: 15, passiveLabel: "靈石收益 +15%" },
+{ name: "乾坤拍賣槌", type: "法寶", rarity: "神品", desc: "一槌落下，乾坤定價，威壓全場。", source: "拍賣會限定", passiveKind: "power", passiveValue: 15, passiveLabel: "戰力 +15%" },
+];
+const STONE_EXCLUSIVE: ExclusiveDef[] = [
+{ name: "帝王綠靈髓", type: "法寶", rarity: "寶品", desc: "賭石切出的帝王綠，靈髓滋養經脈。", source: "賭石限定", passiveKind: "cult", passiveValue: 10, passiveLabel: "修為收益 +10%" },
+{ name: "血玉髓心", type: "法寶", rarity: "寶品", desc: "石心藏血玉，溫潤如心跳，氣血奔湧。", source: "賭石限定", passiveKind: "power", passiveValue: 5, passiveLabel: "戰力 +5%" },
+{ name: "紫羅蘭玉魄", type: "功法", rarity: "仙品", desc: "玉魄化訣，紫氣東來，悟性大增。", source: "賭石限定", passiveKind: "cult", passiveValue: 15, passiveLabel: "修為收益 +15%" },
+{ name: "龍石種翡翠心", type: "法寶", rarity: "仙品", desc: "傳說中的龍石種，切漲者財運加身。", source: "賭石限定", passiveKind: "stones", passiveValue: 10, passiveLabel: "靈石收益 +10%" },
+];
+const EXCLUSIVE_ALL = [...AUCTION_EXCLUSIVE, ...STONE_EXCLUSIVE];
+function passiveTotals(state: GameState): Record<PassiveKind, number> {
+const totals: Record<PassiveKind, number> = { power: 0, cult: 0, stones: 0, rep: 0, pity: 0 };
+for (const entry of state.protoCollection) {
+const def = EXCLUSIVE_ALL.find((d) => d.name === entry.name);
+if (def) totals[def.passiveKind] += def.passiveValue * entry.strength;
+}
+return totals;
+}
+// 獲得被動寶物（唯一不可重複）；已擁有回傳 null
+function grantPassive(state: GameState, def: ExclusiveDef, strength: number) {
+if (state.protoCollection.some((e) => e.name === def.name)) return null;
+state.protoCollection = [...state.protoCollection, { name: def.name, strength }];
+return {
+name: def.name, rarity: def.rarity as string, type: def.type as string, desc: def.desc,
+source: def.source, passiveLabel: def.passiveLabel, strength,
+isNew: true, collected: state.protoCollection.length, total: EXCLUSIVE_ALL.length,
+};
+}
+const debutSchema = z.object({
+name: z.string(), rarity: z.string(), type: z.string(), desc: z.string(), source: z.string(),
+passiveLabel: z.string(), strength: z.number(),
+isNew: z.boolean(), collected: z.number(), total: z.number(),
+}).nullable();
+
+function makeAuction(state: GameState, fromTurn: number) {
+const major = majorOf(state.realmIdx);
+const owned = new Set(state.protoCollection.map((e) => e.name));
+const pool = AUCTION_EXCLUSIVE.filter((i) => (major >= 4 ? i.rarity !== "寶品" : i.rarity !== "神品") && !owned.has(i.name));
+const item = pick(pool.length ? pool : AUCTION_EXCLUSIVE);
+// 門檻依收入定價：劇情靈石主水源每集約 rand(900,2700)x境界（均值 1800），
+// 壓軸約需存 1.8-2.6 集的收入——全抽光就買不起，存兩集剛好夠，當眾壓宿敵。
+const incomePerEpisode = 1800 * (1 + major);
+const threshold = Math.round(incomePerEpisode * (1.8 + Math.random() * 0.8) / 10) * 10;
+return {
+eventTurn: fromTurn + rand(5, 7),
+threshold,
+itemName: item.name, itemType: item.type as string, rarity: item.rarity as string, desc: item.desc,
+};
 }
 
 // ---------- 時間尺度 ----------
 // 每集跨度依事件與境界拉長：打臉數日、閉關/秘境數週至數月、大境界前後數年；
 // 境界越高單集越長，化神時年齡數十至百歲級。壽元隨境界大幅延長，不構成壓力。
-const MIN_AGE_BY_MAJOR = [16, 19, 24, 32, 45, 60, 80, 110, 160];
+const MIN_AGE_BY_MAJOR = [16, 19, 24, 32, 45, 60, 80, 110, 160, 220, 320, 480, 720, 1100, 1700, 2600];
 function formatSpan(days: number): string {
 if (days < 30) return `${Math.max(1, Math.round(days))}天`;
 if (days < 365) return `${Math.max(1, Math.round(days / 30))}個月`;
@@ -806,8 +1013,9 @@ return formatSpan(days);
 function powerOf(state: GameState): number {
 const major = majorOf(state.realmIdx);
 const layer = state.realmIdx % LAYERS;
-const base = 100 * Math.pow(50, major);
-return Math.floor((base * (1 + layer * 0.4 + state.cultivation / (CULT_THRESHOLD * 2.5)) + totalPower(state) * Math.pow(50, major)) * (1 + state.powerBonusPct / 100));
+const pow50 = Math.pow(50, Math.min(major, 60)); // 指數封頂防溢位，顯示單位同步擴充
+const base = 100 * pow50;
+return Math.floor((base * (1 + layer * 0.4 + state.cultivation / (CULT_THRESHOLD * 2.5)) + totalPower(state) * pow50) * (1 + state.powerBonusPct / 100) * (1 + passiveTotals(state).power / 100));
 }
 
 async function loadState(ctx: Ctx): Promise<GameState | null> {
@@ -816,9 +1024,16 @@ const rows = await db.select().from(schema.saves).where(eq(schema.saves.id, 1)).
 const row = rows[0];
 if (!row) return null;
 try {
-const parsed = stateSchema.safeParse(JSON.parse(row.stateJson));
+// 舊測試場存檔的 pregen 是三變體形狀（variants），與正式版收斂形狀不符：丟棄緩衝、保留進度遷移
+const rawSave = JSON.parse(row.stateJson) as Record<string, unknown>;
+if (rawSave.pregen && typeof rawSave.pregen === "object" && !("story" in (rawSave.pregen as object))) rawSave.pregen = null;
+const parsed = stateSchema.safeParse(rawSave);
 if (!parsed.success) return null;
 const state = parsed.data;
+// 因果預告補算：舊存檔選項沒有 karmaHint，載入時程式判定補上（零生成）
+for (const opt of state.options) {
+if (!opt.karmaHint) opt.karmaHint = karmaHintFor(opt.label, opt.risk, opt.style);
+}
 // 舊存檔遷移：四階（初期/中期/後期/圓滿）→ 九層，境界不倒退
 if (state.layerVersion < 2) {
 const major = Math.floor(state.realmIdx / 4);
@@ -832,7 +1047,7 @@ state.cultivation = Math.round(state.cultivation * CULT_THRESHOLD / 100);
 state.layerVersion = 3;
 }
 // 年齡校正：舊節奏下化神還 16 歲不合理，依大境界補到合理年齡（只升不降）
-const minAge = MIN_AGE_BY_MAJOR[majorOf(state.realmIdx)] ?? 16;
+const minAge = MIN_AGE_BY_MAJOR[majorOf(state.realmIdx)] ?? 2600 + (majorOf(state.realmIdx) - 15) * 1000;
 let ageCorrected = 0;
 if (state.age < minAge) { ageCorrected = minAge; state.age = minAge; }
 const merged = new Map<string, Item>();
@@ -859,6 +1074,8 @@ if (isDurable(it.type) && it.maxDurability === 0) {
 it.maxDurability = MAX_DURABILITY[it.rarity as Rarity] ?? 3;
 it.durability = it.maxDurability;
 }
+// 耐久夾在 0..上限：歸零＝損壞待修保留在背包（舊存檔若有 0 耐久裝備，修復即可，不刪除）
+if (isDurable(it.type)) it.durability = Math.min(it.maxDurability, Math.max(0, it.durability));
 }
 }
 if (leveled) notes.push(`🔁 ${leveled} 種重複寶物已轉為成長等級（不再堆疊），耐久補滿`);
@@ -894,7 +1111,7 @@ r.startsWith("歲月 +") ? r.replace(/現年 \d+ 歲/, `現年 ${ageCorrected} �
 // 不再出現金丹主角對煉氣宿敵叫囂；她也在進步，靠靠山撐場
 if (state.rival && state.status === "playing" && syncRivalRealm(state) > 0) {
 state.rival.boostReason = rivalBoostReason(state);
-notes.push(`🤡 宿敵「${state.rival.name}」靠「${state.rival.boostReason}」速成至${majorRealmName(state.rival.realmIdx)}（根基虛浮）——她/他也在進步，只是永遠慢你約一個大境界，叫囂靠的是身後外援`);
+notes.push(`🤡 宿敵「${state.rival.name}」靠「${state.rival.boostReason}」速成，根基虛浮——叫囂全靠身後外援撐場`);
 }
 // 舊存檔新宿敵神隱校正：換代宿敵還沒登場卻被排到數集後，提前到下集，
 // 並失效不含她/他的預生成緩衝（背景會重新預生成含登場的下一集）
@@ -904,13 +1121,48 @@ if (state.rival && state.status === "playing" && state.rival.generation > 1
 state.rival.nextReturnTurn = state.turn + 1;
 if (state.pregen && !state.pregen.story.includes(state.rival.name)) state.pregen = null;
 if (state.pregen2 && !state.pregen2.story.includes(state.rival.name)) state.pregen2 = null;
-notes.push(`👀 新宿敵「${state.rival.name}」（${state.rival.archetype}）已盯上你，下集正式登場，不再只聞其名`);
+notes.push(`👀 新宿敵「${state.rival.name}」已盯上你`);
 }
 // 舊存檔補宿敵：依出身生成，境界已落後主角，幾集內帶外援回歸刷臉
 if (!state.rival && state.status === "playing") {
 state.rival = makeRival(state, 1);
-notes.push(`🤡 宿敵登場：「${state.rival.name}」（${state.rival.archetype}・${state.rival.relation}）${realmName(state.rival.realmIdx)}，約第 ${state.rival.nextReturnTurn} 集帶外援來找回場子`);
+notes.push(`🤡 宿敵「${state.rival.name}」已盯上你`);
 }
+if (state.protoAuction && !AUCTION_EXCLUSIVE.some((i) => i.name === state.protoAuction?.itemName)) {
+state.protoAuction = null; // 舊原型壓軸非專屬寶物，重新排程
+}
+if (!state.protoAuction && state.status === "playing") {
+state.protoAuction = makeAuction(state, state.turn);
+notes.push(`🔨 機緣預告：第 ${state.protoAuction.eventTurn} 集拍賣會壓軸「${state.protoAuction.itemName}」（${state.protoAuction.rarity}），約需 💎 ${state.protoAuction.threshold}——先存錢，推進到該集自動進場競拍`);
+}
+// 機緣改劇情觸發遷移：舊存檔補坊市集排程（兩集後），拍賣/賭石不再手動進場
+if (state.nextStoneTurn === 0 && state.status === "playing") {
+state.nextStoneTurn = state.turn + 2;
+notes.push("🪨 拍賣與坊市會在劇情推進時自動找上門，先存好靈石等機緣");
+}
+// 無盡仙界篇遷移：舊版飛升完結的存檔直接接續（不重置），境界/資源全保留
+if (state.status === "ascended") {
+state.status = "playing";
+state.ending = null;
+if (state.realmIdx < 81) state.realmIdx = 81;
+state.ascensionChoicePending = true;
+state.pregen = null; state.pregen2 = null; // 舊緩衝寫的是飛升前劇情，失效重生
+notes.push("🌈 仙門洞開不是終點——仙界篇開啟：真仙→金仙→太乙→大羅→準聖→聖人→天道，修仙之路無盡延續");
+}
+if (majorOf(state.realmIdx) >= 9) state.lifespanLeft = Math.max(state.lifespanLeft, 10000); // 仙人壽元無盡
+if (state.realmIdx >= 81 && state.pregen && /飛升考驗|飛升成仙/.test(state.pregen.story)) state.pregen = null;
+// 舊結算清理：內部機制行（因果數值/排程/池子/附加條件/累計明細）不再給玩家看
+if (state.lastDelta) {
+state.lastDelta = { ...state.lastDelta,
+breakthrough: state.lastDelta.breakthrough?.replace("飛升成仙", "真仙一層") ?? null,
+itemName: (state.lastDelta.itemName ?? "").replace(/ 入修為池（池中 \d+，推進劇情時釋放突破）/g, ""),
+rewards: state.lastDelta.rewards
+.map((r) => r.replace("飛升成仙", "真仙一層").replace(/ 入修為池（池中 \d+，推進劇情時釋放突破）/g, ""))
+.filter((r) => !/因果傾向|埋下因果|因果消散|因果兌現|修為池釋放|附加條件|被動寶物本集加成|機緣承接兌現/.test(r)
+&& !/下次約第 \d+ 集/.test(r)) };
+}
+state.systemNotice = state.systemNotice.replace("突破至飛升成仙", "突破至真仙一層・仙界篇開啟");
+syncIdentity(state);
 if (notes.length) state.autoDecomposeNotice = notes.join("；");
 return state;
 } catch { return null;}
@@ -947,7 +1199,7 @@ return ROOT_TIERS[Math.min(state.spiritRoot.tier, ROOT_TIERS.length - 1)]?.name 
 function rootMult(state: GameState): number {
 return ROOT_TIERS[Math.min(state.spiritRoot.tier, ROOT_TIERS.length - 1)]?.mult ?? 1;
 }
-// 修為結算用的靈根倍率取平方根並設上限 x2.2：混沌/鴻蒙一集可連破 2-3 層，但不雪崩
+// 修為結算用的靈根倍率取平方根並設上限 x2.2：放大入池蓄勢，機緣集釋放連破，但不雪崩
 const effRootMult = (state: GameState) => Math.min(Math.sqrt(rootMult(state)), 2.2);
 // 融合一件靈根：高階靈根直接跳階，同階/低階轉靈根精華，精華滿額進階
 function fuseSpiritRoot(state: GameState, name: string, rarity: string): string {
@@ -972,13 +1224,13 @@ return need > 0
 : `靈根精華 +${essence}，${rootName(state)}已圓滿${advanced}`;
 }
 
-type ItemDef = { name: string; type: string; rarity: string; desc: string; convertedFrom?: string };
+type ItemDef = { name: string; type: string; rarity: string; desc: string; convertedFrom?: string; source?: string };
 function displayItem(def: ItemDef, autoKind: string, autoEffect: string): Item {
 return {
 id: uid(), name: def.name, type: def.type, rarity: def.rarity, desc: def.desc,
 power: RARITY_POWER[def.rarity as Rarity] ?? 5, count: 1, level: 0,
 durability: 0, maxDurability: 0, exp: 0,
-autoUsed: true, autoEffect, autoKind,
+autoUsed: true, autoEffect, autoKind, source: def.source ?? "",
 };
 }
 
@@ -1006,7 +1258,7 @@ const maxDurability = isDurable(def.type) ? (MAX_DURABILITY[def.rarity as Rarity
 const item: Item = {
 id: uid(), name: def.name, type: def.type, rarity: def.rarity, desc: def.desc,
 power, count: 1, level: 0, durability: maxDurability, maxDurability, exp: 0,
-autoUsed: false, autoEffect: "", autoKind: "",
+autoUsed: false, autoEffect: "", autoKind: "", source: def.source ?? "",
 };
 state.inventory.push(item);
 return item;
@@ -1019,14 +1271,17 @@ const PILL_CULT: Record<string, number> = { 凡品: 40, 靈品: 60, 寶品: 90, 
 // 煉氣→築基不扛雷，築基丹/三關試煉（天道築基獎勵更高）；金丹起才有雷劫；
 // 元嬰起雷劫＋心魔雙考；高境界偶爾天道注視；最後飛升九霄天劫。描述兇險，必定突破。
 function tribulationKindFor(toRealmIdx: number): string {
-if (toRealmIdx >= REALMS.length * LAYERS) return "九霄天劫";
 const toMajor = Math.floor(toRealmIdx / LAYERS);
 if (toMajor === 1) return "築基試煉";
+if (toMajor === 9) return "九霄天劫"; // 渡劫→真仙：飛升仙界篇
+if (toMajor >= 15) return "天道劫";
+if (toMajor >= 13) return "聖劫";
+if (toMajor >= 10) return "仙劫心魔雙考";
 if (toMajor >= 6 && Math.random() < 0.3) return "天道注視";
 if (toMajor >= 3) return "雷劫心魔雙考";
 return "雷劫";
 }
-const isMajorGate = (nextIdx: number) => nextIdx % LAYERS === 0 || nextIdx >= REALMS.length * LAYERS;
+const isMajorGate = (nextIdx: number) => nextIdx % LAYERS === 0;
 
 // 雷劫兇險隨大境界升級：三道青雷 → 六道紫雷 → 九道金雷 → 滅世黑雷，
 // 化神以上夾心魔幻境、高境界天道意志親臨。只是描述兇險，結果一定突破，獎勵隨兇險放大。
@@ -1052,17 +1307,34 @@ const table: [number, string, string, string][] = [
 [8, "金雷", "#ffd75e", "合體雙考：八道金雷，天道意志親臨"],
 [9, "金雷", "#ffd75e", "大乘雙考：九道金雷，諸天震動"],
 [9, "滅世黑雷", "#8b5cf6", "渡劫雙考：九道滅世黑雷，法則崩碎"],
-[9, "滅世黑雷", "#8b5cf6", "九霄滅世黑雷，天門之前最後一劫"],
+[9, "滅世黑雷", "#8b5cf6", "九霄滅世黑雷，仙門洞開、飛升在即"],
+[9, "仙界紫霄雷", "#c084fc", "仙劫：九道紫霄仙雷夾心魔，仙域震動"],
+[9, "太乙金雷", "#ffd75e", "太乙仙劫：九道金雷淬仙體"],
+[9, "大羅混沌雷", "#8b5cf6", "大羅仙劫：混沌雷海翻湧，法則顯化"],
+[9, "準聖滅世雷", "#e04a3a", "準聖劫：滅世雷光貫穿混沌海"],
+[9, "聖人天罰", "#ff9a8a", "聖劫：天罰垂落，聖人道場諸天共震"],
+[9, "天道本源雷", "#ffffff", "天道劫：本源法則親自下場，天道源頭沸騰"],
 ];
 const [bolts, boltName, boltColor, dangerLabel] = table[Math.min(toMajor, table.length - 1)] ?? table[2] as [number, string, string, string];
 return { bolts, boltName, boltColor, dangerLabel };
 }
 interface SettleResult { breakthrough: string | null; ticketsGain: number; tribulationTriggered: string | null; poolBefore: number; poolAfter: number }
-// 修為結算（只在推進劇情 applyTurn 呼叫）：修為池在此釋放，小層突破每集封頂 3 層
-// （episodeRealmCap＝本集起始境界+3，跨大境界考驗觸發也計入封頂，渡劫跨境後
-// 不再釋放池中修為連破）；跨大境界修為滿只觸發考驗（pendingTribulation），
-// 渡劫成功（resolveTribulation）才真正跨境，丹藥無法跳過。封頂/考驗外的溢出
-// 全數回存修為池，下集繼續釋放，不轉靈石、不浪費。
+// 機緣跳階發放（拍賣奪寶/賭石大漲）：築基後才需要——煉氣本就一集 1-3 層。
+// 蓄勢待兌現，下一集推進結算時放行連破 2-3 層；多場機緣不疊加，取最強的一次。
+// 回傳劇情化提示句（不露機制數字），未發放回 null。
+function grantLeap(state: GameState, reason: string): string | null {
+if (majorOf(state.realmIdx) < 1) return null;
+const layers = rand(2, 3);
+if (!state.pendingLeap || layers >= state.pendingLeap.layers) {
+state.pendingLeap = { layers, reason, createdTurn: state.turn };
+}
+return `🌟 ${reason}，靈氣灌體、經脈轟鳴，修為隱隱鬆動——造化已至，連破在即！`;
+}
+// 修為結算（只在推進劇情 applyTurn 呼叫）：修為池在此釋放，小層突破依本集封頂
+// （episodeRealmCap＝起始境界+可升層數：煉氣 3、築基後平常 1、機緣集 2-3；
+// 跨大境界考驗觸發也計入封頂，渡劫跨境後不再釋放池中修為連破）；
+// 跨大境界修為滿只觸發考驗（pendingTribulation），渡劫成功（resolveTribulation）
+// 才真正跨境，丹藥無法跳過。封頂/考驗外的溢出全數回存修為池蓄勢，不浪費。
 function settleCultivation(state: GameState): SettleResult {
 let breakthrough: string | null = null;
 let ticketsGain = 0;
@@ -1075,14 +1347,16 @@ state.cultivationPool += over;
 state.cultivation = Math.min(state.cultivation, CULT_THRESHOLD);
 return { breakthrough, ticketsGain, tribulationTriggered, poolBefore, poolAfter: state.cultivationPool };
 }
-// 保底封頂：就算呼叫端忘了設本集上限，也最多連破 3 層
-if (state.episodeRealmCap === null) state.episodeRealmCap = state.realmIdx + 3;
-// 釋放修為池：與本集劇情修為合併結算，封頂外的部分再回存池中
+// 保底封頂：就算呼叫端忘了設本集上限，也依節奏夾限（煉氣 3 層、築基後 1 層）
+if (state.episodeRealmCap === null) {
+state.episodeRealmCap = state.realmIdx + (majorOf(state.realmIdx) === 0 ? 3 : 1);
+}
+// 釋放修為池：與本集劇情修為合併結算，封頂外的部分再回存池中蓄勢
 state.cultivation += state.cultivationPool;
 state.cultivationPool = 0;
-while (state.cultivation >= CULT_THRESHOLD && state.realmIdx < REALMS.length * LAYERS) {
+while (state.cultivation >= CULT_THRESHOLD) {
 const nextIdx = state.realmIdx + 1;
-// 每集最多連破 3 小層（含丹藥池釋放與考驗觸發）：到頂後溢出回存修為池
+// 本集連破到頂（含丹藥池釋放與考驗觸發）後，溢出回存修為池等機緣集釋放
 if (state.episodeRealmCap !== null && nextIdx > state.episodeRealmCap) {
 const excess = state.cultivation - (CULT_THRESHOLD - 1);
 state.cultivationPool += excess;
@@ -1142,7 +1416,7 @@ const cult = Math.min(MAX_CULT_PER_PILL, Math.round((PILL_CULT[def.rarity] ?? 20
 const power = RARITY_POWER[(def.rarity as Rarity)] ?? 5;
 state.hp = clamp(state.hp + power * 2, 0, state.maxHp);
 bumpTasks(state, "cultivation", cult);
-const poolAfter = bankCultivation(state, cult);
+bankCultivation(state, cult);
 let petNote = "";
 const pet = [...state.inventory].filter((i) => i.type === "靈寵")
 .sort((a, b) => effPower(b) - effPower(a))[0];
@@ -1155,7 +1429,7 @@ if (pet.level >= MAX_ITEM_LEVEL) pet.exp = 0;
 petNote = leveled ? `，${pet.name}升至 +${pet.level}${pet.level >= MAX_ITEM_LEVEL ? "・滿級" : ""}（戰力 ${effPower(pet)}）`
 : pet.level >= MAX_ITEM_LEVEL ? `，${pet.name}已滿級` : `，${pet.name}經驗 +${expGain}`;
 }
-return `修為 +${cult} 入修為池（池中 ${poolAfter}，推進劇情時釋放突破），氣血回復` + petNote;
+return `修為 +${cult}，氣血回復` + petNote;
 }
 
 // 取得物品總入口，依道具分類結算：
@@ -1214,7 +1488,7 @@ return notices;
 
 function totalPower(state: GameState): number {
 return state.inventory.reduce((sum, i) =>
-sum + (isDurable(i.type) || i.type === "體質" ? effPower(i) : 0), 0);
+sum + ((isDurable(i.type) && !isBroken(i)) || i.type === "體質" ? effPower(i) : 0), 0);
 }
 
 // ---------- 任務 ----------
@@ -1262,7 +1536,184 @@ if (state.reputation >= 500) add("名震一方：聲望 500");
 if (state.rival && state.rival.faceSlaps >= 3) add(`宿敵克星：打臉「${state.rival.name}」3 次`);
 if (state.pastRivals.length) add("望塵莫及：宿敵徹底跟不上，仰望退場");
 if (state.lastTribulation) add(`渡劫者：成功渡過${state.lastTribulation.kind}`);
-if (state.status === "ascended") add("白日飛升：渡劫成仙");
+if (state.realmIdx >= 81) add("白日飛升：踏入仙界篇");
+if (state.realmIdx >= 117) add("準聖大能：混沌海稱尊");
+if (state.realmIdx >= 135) add("天道主宰：與天道平起平坐");
+}
+
+// ---------- 因果標籤系統（零額外生成） ----------
+// 選項結算記標籤：傾向值五軸長期累積（善緣/仇家/威名/機緣/狠辣，合併壓縮不逐事記帳）
+// ＋具體事件標籤（到期強制觸發因果事件，錯過就交代失效）。分類全靠關鍵詞＋風格程式判定，
+// 觸發時提示詞只帶原事件一句話，不多跑一次生成。
+type KarmaAxis = "benevolence" | "enmity" | "fame" | "fortune" | "ruthless";
+interface KarmaClass {
+kind: string; strong: boolean;
+axes: Partial<Record<KarmaAxis, number>>;
+hint: string; tagVerb: string;
+}
+function classifyKarma(label: string, thrill: string, style: string): KarmaClass {
+// 標籤文字權重高於爽點：爽點裡的殺陣/鎮壓是場面詞，不該蓋過行動本身的性質
+const text = `${label}${label}${thrill}`;
+const score = (re: RegExp) => (text.match(new RegExp(re.source, "g")) ?? []).length;
+const scores = {
+ruthless: score(/血洗|煉魂|滅門|屠|魔功|斬草除根/),
+gratitude: score(/放過|饒|救下|救人|收留|施捨|護送|幫忙|結交|報恩/),
+enmity: score(/殺|滅|清算|奪|搶|廢掉|羞辱|打臉|鎮壓|碾壓/),
+fame: score(/當眾|立威|大比|擂台|揚名|宣告|連勝|社死/),
+fortune: score(/秘境|寶圖|撿漏|拍賣|傳承|夜探|探寶|奇遇|認主|探|布陣|線索/),
+debt: score(/拜入|投身|結盟|承諾|約定|拜師|靠山/),
+};
+const best = (Object.entries(scores) as [string, number][]).sort((a, b) => b[1] - a[1])[0];
+const kind = best && best[1] > 0 ? best[0] : "";
+if (kind === "ruthless") return {
+kind: "ruthless", strong: true, axes: { ruthless: 6, enmity: 4 },
+hint: "🧶 狠辣↑仇家↑・仇家遲早尋仇", tagVerb: "下手狠辣、仇家記恨在心",
+};
+if (kind === "gratitude") return {
+kind: "gratitude", strong: true, axes: { benevolence: 6 },
+hint: "🧶 善緣↑・埋下報恩因果", tagVerb: "出手相助、結下善緣",
+};
+if (kind === "enmity") return {
+kind: "enmity", strong: true, axes: { enmity: 5, fame: 2 },
+hint: "🧶 仇家↑威名↑・對方背後有人", tagVerb: "當眾清算對手、結下仇怨",
+};
+if (kind === "fame") return {
+kind: "fame", strong: true, axes: { fame: 6 },
+hint: "🧶 威名↑・挑戰者聞名而來", tagVerb: "當眾立威、名聲傳開",
+};
+if (kind === "fortune") return {
+kind: "fortune", strong: true, axes: { fortune: 6 },
+hint: "🧶 機緣↑・線索指向下一場造化", tagVerb: "摸到機緣線索",
+};
+if (kind === "debt") return {
+kind: "debt", strong: true, axes: { benevolence: 3, fame: 3 },
+hint: "🧶 人情↑威名↑・靠山人情要還", tagVerb: "結下人情與靠山",
+};
+if (style === "莽") return {
+kind: "enmity", strong: false, axes: { enmity: 2, fame: 2 },
+hint: "🧶 威名↑・仇家暗中記帳", tagVerb: "正面硬剛、樹敵立威",
+};
+if (style === "穩") return {
+kind: "fortune", strong: false, axes: { benevolence: 1, fortune: 2 },
+hint: "🧶 機緣↑・悶聲佈局留後手", tagVerb: "暗中佈局、留了後手",
+};
+return {
+kind: "fortune", strong: false, axes: { fortune: 3, fame: 1 },
+hint: "🧶 機緣↑・騷操作引來關注", tagVerb: "反套路出圈、引來各方關注",
+};
+}
+const karmaHintFor = (label: string, thrill: string, style: string) =>
+classifyKarma(label, thrill, style).hint;
+
+// 選項結算記因果：傾向累積＋（強關鍵詞或待觸發不多時）埋具體標籤，2-3 集後到期觸發
+function recordKarma(state: GameState, option: { label: string; risk: string; style: string }): string[] {
+const cls = classifyKarma(option.label, option.risk, option.style);
+for (const [axis, delta] of Object.entries(cls.axes) as [KarmaAxis, number][]) {
+state.karma[axis] = Math.max(0, Math.min(100, state.karma[axis] + delta));
+}
+const lines: string[] = []; // 傾向數值是內部機制，不給玩家看
+const pending = state.karmaTags.filter((t) => t.status === "pending");
+if (cls.strong || pending.length < 2) {
+if (pending.length >= 4) {
+// 待觸發滿了：最舊的因果合併壓縮進傾向值，交代失效不堆積
+const oldest = pending[0];
+if (oldest) {
+oldest.status = "expired";
+oldest.resolvedTurn = state.turn;
+// 舊因果沉澱，靜默處理
+}
+}
+const tag = {
+id: uid(), kind: cls.kind,
+text: `第${state.turn}集你「${option.label}」，${cls.tagVerb}`,
+createdTurn: state.turn, dueTurn: state.turn + rand(2, 3),
+status: "pending" as const, resolvedTurn: 0,
+};
+state.karmaTags = [...state.karmaTags, tag].slice(-12);
+// 因果已埋下，兌現時才以劇情呈現，不預告集數
+}
+return lines;
+}
+
+const KARMA_TRIGGER: Record<string, { event: string; desc: string }> = {
+gratitude: { event: "故人重逢", desc: "受過恩惠的人找上門報恩，送上靈石寶物並當眾替主角撐腰" },
+enmity: { event: "夜襲反殺", desc: "仇家帶外援夜襲尋仇，被主角反殺清算、戰利品全收" },
+ruthless: { event: "清算舊帳", desc: "仇家集結尋仇，主角狠辣清算到底、全場膽寒" },
+fame: { event: "宗門大比", desc: "聞名而來的挑戰者當眾叫陣，被主角一招鎮壓、威名再漲" },
+fortune: { event: "天降機緣", desc: "先前線索兌現，秘境傳承找上門，主角大賺" },
+debt: { event: "故人重逢", desc: "靠山人情兌現，長老使者親臨撐腰、好處送上門" },
+};
+// 到期標籤強制觸發：提示詞只帶原事件一句話＋兌現方向，零額外生成
+function karmaInstruction(state: GameState, targetTurn: number, excludeTagIds: string[] = []):
+{ text: string; tagId: string; forcedEvent: string } | null {
+const due = state.karmaTags
+.filter((t) => t.status === "pending" && t.dueTurn <= targetTurn && !excludeTagIds.includes(t.id))
+.sort((a, b) => a.dueTurn - b.dueTurn)[0];
+if (!due) return null;
+const trigger = KARMA_TRIGGER[due.kind] ?? KARMA_TRIGGER.fortune as { event: string; desc: string };
+return {
+tagId: due.id,
+forcedEvent: trigger.event,
+text: `因果觸發：${due.text}，本集兌現這段因果——${trigger.desc}。`,
+};
+}
+// 本集結算兌現/失效因果標籤＋傾向值長期效應（善緣報恩、威名漲聲望、機緣添氣運）
+function settleKarma(state: GameState, seed: string): string[] {
+const lines: string[] = [];
+const tagId = seed.split("|")[4] ?? "";
+if (tagId) {
+const tag = state.karmaTags.find((t) => t.id === tagId && t.status === "pending");
+if (tag) {
+tag.status = "triggered";
+tag.resolvedTurn = state.turn;
+const scale = 1 + majorOf(state.realmIdx);
+if (tag.kind === "gratitude" || tag.kind === "debt") {
+const gain = 300 * scale;
+state.spiritStones += gain;
+lines.push(`🧶 故人上門報恩，當眾替你撐腰，靈石 +${gain}`);
+} else if (tag.kind === "fame") {
+state.reputation += 30;
+lines.push("🧶 聞名而來的挑戰者當眾叫陣，被你一招鎮壓，聲望 +30");
+} else if (tag.kind === "fortune") {
+state.tickets += 1;
+lines.push("🧶 先前的機緣線索兌現，造化找上門，抽卡券 +1");
+} else {
+state.reputation += 20;
+lines.push("🧶 仇家帶人尋仇，反被你清算到底，聲望 +20");
+}
+}
+}
+// 錯過觸發窗口的標籤交代失效（5 集內必觸發或交代，不無限拖）
+for (const tag of state.karmaTags) {
+if (tag.status === "pending" && tag.dueTurn + 1 < state.turn) {
+tag.status = "expired";
+tag.resolvedTurn = state.turn;
+// 錯過的因果靜默了結
+}
+}
+// 傾向值長期效應：累積夠高就持續回饋，選擇的長期後果看得見
+if (state.karma.benevolence >= 40 && Math.random() < 0.3) {
+const gain = 200 * (1 + majorOf(state.realmIdx));
+state.spiritStones += gain;
+lines.push(`💚 故人暗中送來靈石 +${gain}`);
+}
+if (state.karma.fame >= 40) {
+state.reputation += 10;
+lines.push("📣 威名遠播，聲望 +10");
+}
+if (state.karma.fortune >= 40) {
+state.luck = Math.min(200, state.luck + 2);
+lines.push("🍀 機緣接連砸臉，氣運 +2");
+}
+if (state.karma.enmity >= 50 && Math.random() < 0.3) {
+state.reputation += 15;
+lines.push("⚔️ 又有仇家來送人頭，聲望 +15");
+}
+// 軟上限衰減：傾向長期保留，但衝太高會慢慢沉澱，避免單軸無限膨脹
+for (const axis of Object.keys(state.karma) as KarmaAxis[]) {
+if (state.karma[axis] > 70) state.karma[axis] -= 2;
+}
+return lines;
 }
 
 // ---------- 每集多樣性抽籤 ----------
@@ -1280,7 +1731,14 @@ return ["同門天驕", "執事長老", "世家子弟", "散修惡霸", "拍賣�
 }
 interface EpisodeSeed { event: string; scene: string; opponent: string; thrill: string }
 const seedLabel = (seed: EpisodeSeed) => `${seed.event}|${seed.scene}|${seed.opponent}|${seed.thrill}`;
-function drawSeed(state: GameState, extraExclude: string[] = []): EpisodeSeed {
+// 傾向值影響事件抽籤權重：善緣多遇故人、仇家多遇夜襲、威名多遇挑戰、機緣多遇造化
+const EVENT_KARMA_WEIGHTS: Record<string, [KarmaAxis, number]> = {
+"故人重逢": ["benevolence", 0.06], "護送任務": ["benevolence", 0.04], "坊市奇遇": ["benevolence", 0.02],
+"夜襲反殺": ["enmity", 0.06], "清算舊帳": ["enmity", 0.05], "賭鬥立威": ["enmity", 0.03],
+"宗門大比": ["fame", 0.05], "擂台連勝": ["fame", 0.05], "當眾打臉": ["fame", 0.03],
+"天降機緣": ["fortune", 0.06], "秘境探寶": ["fortune", 0.05], "拍賣撿漏": ["fortune", 0.04], "傳承試煉": ["fortune", 0.04],
+};
+function drawSeed(state: GameState, extraExclude: string[] = [], forcedEvent = ""): EpisodeSeed {
 // 近 5 集用過的各欄位值（+ 緩衝集種子）在抽籤時避開，保證組合不重複
 const used = [...state.recentSeeds.slice(-5), ...extraExclude].filter(Boolean)
 .map((x) => x.split("|"));
@@ -1290,8 +1748,25 @@ const banned = avoid(idx);
 const fresh = pool.filter((x) => !banned.has(x));
 return pick(fresh.length ? fresh : pool);
 };
+const drawEvent = (): string => {
+if (forcedEvent) return forcedEvent; // 因果到期強制觸發，事件定案不抽
+const banned = avoid(0);
+const fresh = SEED_EVENTS.filter((x) => !banned.has(x));
+const pool = fresh.length ? fresh : [...SEED_EVENTS];
+const weights = pool.map((event) => {
+const w = EVENT_KARMA_WEIGHTS[event];
+const ruthlessBoost = event === "清算舊帳" || event === "夜襲反殺" ? state.karma.ruthless * 0.03 : 0;
+return 1 + (w ? state.karma[w[0]] * w[1] : 0) + ruthlessBoost;
+});
+let roll = Math.random() * weights.reduce((sum, w) => sum + w, 0);
+for (let i = 0; i < pool.length; i++) {
+roll -= weights[i] ?? 1;
+if (roll <= 0) return pool[i] ?? pool[0] as string;
+}
+return pool[pool.length - 1] as string;
+};
 return {
-event: drawFrom(SEED_EVENTS, 0),
+event: drawEvent(),
 scene: drawFrom(SEED_SCENES, 1),
 opponent: drawFrom(seedOpponents(state), 2),
 thrill: drawFrom(SEED_THRILLS, 3),
@@ -1339,24 +1814,31 @@ systemNotice【】20字內。options依結尾鉤子生成下集三個具體選�
 // 注入量固定上限且刻意極簡（測速：注入越長推演越慢）：
 // 只留寫劇情必需的——身分/境界/舞台/對手/宿敵名/鎮包之寶；
 // 摘要、靈石、聲望、完整背包都不進 prompt，上一段只截尾 50 字接鉤子。
-function stateBrief(state: GameState): string {
+function stateBrief(state: GameState, targetTurn: number = state.turn + 1): string {
 const best = [...state.inventory].sort((a, b) => effPower(b) - effPower(a))[0];
 const routeText = state.route === "未定" ? "未拜宗門" : `${state.route}${state.sect ? `・${state.sect}` : ""}`;
 const gateText = isMajorGate(state.realmIdx + 1) && !state.pendingTribulation
 ? "，即將跨大境界先過考驗勿直接突破" : "";
-return `${state.name}「${state.origin}」${rootName(state)}綁「${state.systemType}」，${routeText}，${majorRealmName(state.realmIdx)}${gateText}，舞台「${stageFor(state)}」對手「${enemyFor(state)}」，${state.age}歲第${state.turn}集。${state.rival ? `宿敵「${state.rival.name}」勿換人，未指示出場時最多一句傳聞提及動向勿搶戲。` : ""}${best ? `鎮包之寶「${best.name}」。` : ""}`;
+// 出身只在前 3 集進提示詞（identityBrief 把關），之後只餵現身份稱號＋嘲諷素材
+return `${state.name}，${identityBrief(state, targetTurn)}，${rootName(state)}綁「${state.systemType}」，${routeText}，${majorRealmName(state.realmIdx)}${gateText}，舞台「${stageFor(state)}」對手「${enemyFor(state)}」，${state.age}歲第${targetTurn}集。${state.rival ? `宿敵「${state.rival.name}」勿換人，未指示出場時最多一句傳聞提及動向勿搶戲。` : ""}${best ? `鎮包之寶「${best.name}」。` : ""}`;
 }
+// 機緣承接句（拍賣/賭石結算注入下一集）：生成時進提示詞，緩衝集已備好則顯示時模板插入
+const protoEchoText = (state: GameState): string =>
+state.protoEcho && !state.protoEcho.injected
+? `開頭承接機緣：${state.protoEcho.text}，在場眾人議論此事、對手因此更眼紅，承接一句後再接交鋒。`
+: "";
 
 async function aiAdvance(ctx: Ctx, state: GameState, instruction: string,
-override?: { brief: string; prevStory: string }): Promise<{ turn: AiTurn; elapsedMs: number; usedFallback: boolean }> {
+override?: { brief: string; prevStory: string; targetTurn?: number }): Promise<{ turn: AiTurn; elapsedMs: number; usedFallback: boolean }> {
 const t0 = Date.now();
-// 上集結尾先消毒再餵：舊集殘留的精確層數不進新集提示詞，避免模型沿用舊境界
-const prompt = `${override?.brief ?? stateBrief(state)}\n上集結尾：${sanitizeRealmText((override?.prevStory ?? state.story ?? "尚未開始").slice(-50))}\n${instruction}`;
+const targetTurn = override?.targetTurn ?? state.turn + 1;
+// 上集結尾先消毒再餵：舊集殘留的精確層數/舊身份不進新集提示詞，避免模型沿用
+const prompt = `${override?.brief ?? stateBrief(state, targetTurn)}\n上集結尾：${sanitizeIdentityText(sanitizeRealmText((override?.prevStory ?? state.story ?? "尚未開始").slice(-50)), state, targetTurn)}\n${instruction}`;
 const clean = (turn: AiTurn): AiTurn => ({
 ...turn,
-story: sanitizeRealmText(turn.story),
-systemNotice: sanitizeRealmText(turn.systemNotice),
-options: turn.options.map((o) => ({ ...o, label: sanitizeRealmText(o.label) })),
+story: sanitizeIdentityText(sanitizeRealmText(turn.story), state, targetTurn),
+systemNotice: sanitizeIdentityText(sanitizeRealmText(turn.systemNotice), state, targetTurn),
+options: turn.options.map((o) => ({ ...o, label: sanitizeIdentityText(sanitizeRealmText(o.label), state, targetTurn) })),
 });
 try {
 const turn = await ctx.inference.complete(prompt,
@@ -1441,20 +1923,59 @@ const powerBonus = Math.min(0.15, totalPower(state) / 400);
 const talentBonus = state.inheritedTalent? 0.2: 0;
 const pendingTribBefore = state.pendingTribulation;
 const realmStart = state.realmIdx;
-state.episodeRealmCap = realmStart + 3;
-// 修為節奏（用戶定案）：小突破一集 1-3 層看機緣。門檻 240/層，
-// 基礎增量 240~300（保證至少破 1 小層），機緣事件 x1.5、丹藥/準備道具、靈根倍率
-// 把增量推向 480~720 連破 2-3 層；封頂 720 保證最多 3 小層，跨大境界在雷劫關停住。
+// 修為節奏（用戶定案 2026-12-25）：煉氣期一集 1-3 層；築基後每集只升 1 層，
+// 機緣才跳階——拍賣奪寶/賭石大漲蓄勢的 pendingLeap、或本集因果造化兌現
+// （機緣線索/故人報恩/靠山人情），才放行連破 2-3 層。門檻 240/層，基礎增量
+// 240~300 保證至少破 1 小層；封頂外的修為全數入池蓄勢，機緣集一次釋放。
+// 待渡劫或正站在大境界門口（九層）時不消耗跳階蓄勢，渡後再兌現。
+let capLayers = majorOf(realmStart) === 0 ? 3 : 1;
+let leapReason = "";
+if (majorOf(realmStart) >= 1 && !pendingTribBefore && (realmStart + 1) % LAYERS !== 0) {
+const karmaTagId = seed.split("|")[4] ?? "";
+const karmaTag = karmaTagId
+? state.karmaTags.find((t) => t.id === karmaTagId && t.status === "pending")
+: undefined;
+if (karmaTag && (karmaTag.kind === "fortune" || karmaTag.kind === "gratitude" || karmaTag.kind === "debt")) {
+capLayers = rand(2, 3);
+leapReason = karmaTag.kind === "fortune" ? "機緣線索兌現，造化灌體"
+: karmaTag.kind === "gratitude" ? "故人報恩，靈藥灌體" : "靠山人情兌現，造化灌體";
+} else if (rivalAppeared && Math.random() < 0.12) {
+// 宿敵大打臉偶爾頓悟跳階（約每八次打臉一次，與其他機緣合計約每 4-5 集一次跳階）
+capLayers = rand(2, 3);
+leapReason = "宿敵當眾被打臉，你道心通明、當場頓悟";
+}
+if (state.pendingLeap) {
+if (state.pendingLeap.layers > capLayers) {
+capLayers = state.pendingLeap.layers;
+leapReason = state.pendingLeap.reason;
+}
+state.pendingLeap = null; // 蓄勢本集兌現（與因果造化同集取較強者，不疊加）
+}
+}
+state.episodeRealmCap = realmStart + capLayers;
 const eventMult = /機緣|秘境|傳承|奇遇|撿漏|認主/.test(eventType) ? 1.5
 : /突破|渡劫|頓悟/.test(eventType) ? 1.4
 : faceSlap ? 1.15 : 1;
-let cultDelta = Math.min(MAX_CULT_PER_EPISODE, Math.round(
-(200 + clamp(d.cultivation, 20, 50) * 2 + bonusCult)
+const passives = passiveTotals(state);
+// 被動貢獻記帳：先算無被動的基礎值，被動多給的部分累計進 protoContribution 並顯示
+const cultBaseRaw = (200 + clamp(d.cultivation, 20, 50) * 2 + bonusCult)
 * (1 + powerBonus + talentBonus) * eventMult
-* Math.min(prep?.cultMult?? 1, 1.6) * effRootMult(state)));
-let stonesDelta = (clamp(d.spiritStones, 400, 3000) + bonusStones) * (1 + majorOf(state.realmIdx)) * (prep?.stonesMult?? 1);
+* Math.min(prep?.cultMult?? 1, 1.6) * effRootMult(state);
+let cultDelta = Math.min(MAX_CULT_PER_EPISODE, Math.round(cultBaseRaw * (1 + passives.cult / 100)));
+const cultPassiveGain = Math.max(0, cultDelta - Math.min(MAX_CULT_PER_EPISODE, Math.round(cultBaseRaw)));
+const stonesBaseRaw = (clamp(d.spiritStones, 400, 3000) * (1 + majorOf(state.realmIdx)) + bonusStones) * (prep?.stonesMult?? 1);
+let stonesDelta = Math.round(stonesBaseRaw * (1 + passives.stones / 100));
+const stonesPassiveGain = Math.max(0, stonesDelta - Math.round(stonesBaseRaw));
 const luckDelta = clamp(d.luck, 1, 15) + bonusLuck + (prep?.luckBonus?? 0);
-const repDelta = (clamp(d.reputation, 8, 80) + bonusRep) * (prep?.repMult?? 1);
+const repBaseRaw = (clamp(d.reputation, 8, 80) + bonusRep) * (prep?.repMult?? 1);
+const repDelta = Math.round(repBaseRaw * (1 + passives.rep / 100));
+const repPassiveGain = Math.max(0, repDelta - Math.round(repBaseRaw));
+if (state.protoCollection.length) {
+state.protoContribution.cult += cultPassiveGain;
+state.protoContribution.stones += stonesPassiveGain;
+state.protoContribution.rep += repPassiveGain;
+state.protoContribution.episodes += 1;
+}
 // 氣血：AI 想扣血＝觸發補償機緣，補滿＋靈石修為；平時至少回血到七成
 let hpDelta: number;
 if (prep?.fullHeal) {
@@ -1517,13 +2038,18 @@ const copy = gainItem(state, def);
 itemName = `${def.name}（複製觸發：${copy.autoUsed ? copy.autoEffect : "再得一件"}）`;
 }
 }
-// 突破結算（全遊戲唯一突破點）：釋放修為池與本集修為合併結算，每集封頂 3 層；
-// 小層突破送抽卡券＋全屏動畫；跨大境界修為滿只觸發考驗，渡劫成功才跨境，
-// 封頂/考驗外溢出回存修為池下集繼續（戰前準備嗑丹只入池、不破境）。
+// 突破結算（全遊戲唯一突破點）：釋放修為池與本集修為合併結算，依本集封頂
+// （煉氣 3 層、築基後平常 1 層、機緣集 2-3 層）；小層突破送抽卡券＋全屏動畫；
+// 跨大境界修為滿只觸發考驗，渡劫成功才跨境，封頂/考驗外溢出回存修為池蓄勢。
 const settled = settleCultivation(state);
 state.episodeRealmCap = null;
 const breakthrough = settled.breakthrough
 ?? (state.realmIdx > realmStart ? realmName(state.realmIdx) : null);
+const layersGained = state.realmIdx - realmStart;
+// 機緣跳階結算文案劇情化：只寫造化與連破，不露封頂/蓄勢等內部機制
+const leapLine = leapReason && layersGained >= 2
+? `🌟 ${leapReason}，連破 ${layersGained} 層至${realmName(state.realmIdx)}！`
+: null;
 let ticketsGain = settled.ticketsGain;
 const tribulationTriggered = settled.tribulationTriggered
 ?? (!pendingTribBefore && state.pendingTribulation ? state.pendingTribulation.kind : null);
@@ -1538,14 +2064,17 @@ if (faceSlap) bumpTasks(state, "faceSlap", 1);
 bumpTasks(state, "reputation", repDelta);
 const taskNotices = settleTasks(state);
 
-// 緩衝集可能是舊版生成（含精確層數），顯示前再消毒一次；新集已消毒、冪等
-state.story = sanitizeRealmText(turn.story);
+// 緩衝集可能是舊版生成（含精確層數/舊身份），顯示前再消毒一次；新集已消毒、冪等。
+// 情報落後期內舊稱號保留（劇情合理），期滿後換現身份——不清緩衝、零等待。
+state.story = sanitizeIdentityText(sanitizeRealmText(turn.story), state, state.turn);
 state.systemNotice = tribulationTriggered && state.pendingTribulation
 ? tribulationTriggered === "築基試煉"
 ? `【築基試煉將至】${state.pendingTribulation.dangerLabel}——過三關即築基至${state.pendingTribulation.targetRealm}！天道築基獎勵更高，怎麼築都成功。${turn.systemNotice}`
 : `【${tribulationTriggered}將至】${state.pendingTribulation.dangerLabel}，天劫鎖定宿主——渡劫成功即突破至${state.pendingTribulation.targetRealm}！描述再兇險也一定突破，選渡劫方式，怎麼渡都贏。${turn.systemNotice}`
 : breakthrough
-? `【系統】恭喜宿主突破至${breakthrough}！${turn.systemNotice}`
+? leapLine
+? `【系統】${leapLine}${turn.systemNotice}`
+: `【系統】恭喜宿主突破至${breakthrough}！${turn.systemNotice}`
 : turn.systemNotice;
 // 選項由 AI 依本集鉤子具體生成（名稱/爽點/獎勵各異），風格標籤依序賦予做結算；
 // 存檔欄位沿用 risk 存爽點。重複把關在伺服器端，不靠提示詞黑名單。
@@ -1556,29 +2085,39 @@ event: seedParts[0] ?? eventType, scene: seedParts[1] ?? "演武場高台",
 opponent: seedParts[2] ?? "對手", thrill: seedParts[3] ?? "一招鎮壓",
 };
 const uniqueOptions = dedupeOptions(turn.options, state, seedObj);
-state.options = uniqueOptions.map((o, i) => ({
-label: o.label.replace(/^[莽穩騷][：:]\s*/, ""),
-style: OPTION_STYLES[i] ?? "莽",
-risk: o.thrill || "爽點拉滿",
+state.options = uniqueOptions.map((o, i) => {
+const label = o.label.replace(/^[莽穩騷][：:]\s*/, "");
+const style = OPTION_STYLES[i] ?? "莽";
+const risk = o.thrill || "爽點拉滿";
+return {
+label, style, risk,
 rewardHint: o.rewardHint || "好處到手",
-}));
+karmaHint: karmaHintFor(label, risk, style),
+};
+});
 state.recentOptionLabels = [...state.recentOptionLabels, ...uniqueOptions.map((o) => o.label)].slice(-15);
 if (seed) state.recentSeeds = [...state.recentSeeds, seed].slice(-5);
 state.summary = turn.story.replace(/\n/g, " ").slice(-32);
+const karmaLines = settleKarma(state, seed);
 const powerGain = Math.max(1, powerOf(state) - powerBefore);
+const passiveGainParts = [
+...(cultPassiveGain > 0 ? [`修為 +${cultPassiveGain}`] : []),
+...(stonesPassiveGain > 0 ? [`靈石 +${stonesPassiveGain}`] : []),
+...(repPassiveGain > 0 ? [`${state.route === "魔修" ? "魔威" : "聲望"} +${repPassiveGain}`] : []),
+];
 const rewards = [
-...(prep && prep.labels.length? [`附加條件：${prep.labels.join("、")}`]: []),
+// 附加條件/修為池/被動累計皆內部機制，效果已在劇情與收穫數字中呈現，不另列明細
+...(passiveGainParts.length ? [`✦ 寶物加持：${passiveGainParts.join("・")}`] : []),
 `修為 +${cultDelta}`,
-...(settled.poolBefore > 0 || settled.poolAfter > 0
-? [`🏺 修為池釋放突破（每集封頂 3 層），池中還剩 ${settled.poolAfter}，下集繼續釋放`]: []),
 `靈石 +${stonesDelta}`,
 state.route === "魔修" ? `魔威 +${repDelta}` : `聲望 +${repDelta}`,
 `氣運 +${luckDelta}`,
 `歲月 +${timeLabel}（現年 ${state.age} 歲）`,
 ...(rivalNote? [rivalNote]: []),
+...karmaLines,
 ...(itemName? [`獲得 ${itemName}`]: []),
 ...(ticketsGain > 0? [`抽卡券 +${ticketsGain}`]: []),
-...(breakthrough? [`突破 ${breakthrough}`]: []),
+...(leapLine? [leapLine]: breakthrough? [`突破 ${breakthrough}`]: []),
 ...(tribulationTriggered && state.pendingTribulation
 ? [`${tribulationTriggered === "築基試煉" ? "🏯" : "⚡"} ${tribulationTriggered}將至：${tribulationTriggered === "築基試煉" ? "過三關築基" : "渡劫成功突破"}至${state.pendingTribulation.targetRealm}`]: []),
 ...taskNotices,
@@ -1592,11 +2131,9 @@ tribulationKind: tribulationTriggered ?? "",
 months: Math.round(spanDays / 30), timeLabel,
 };
 
-// 結局判定：不因選項暴斃，死亡只在壽元自然耗盡時結算
-if (state.realmIdx >= REALMS.length * LAYERS) {
-state.status = "ascended";
-state.ending = `天雷滾滾，九道紫霄神雷劈落，你衣袂翻飛，硬生生扛下最後一道天劫。霞光萬道，仙門洞開——${state.name}，白日飛升！回首來路，從${state.origin}到今日仙人，這一路的嘲諷、追殺與機緣，都成了登仙的階梯。`;
-} else if (state.lifespanLeft <= 0) {
+// 無盡模式：飛升只是仙界篇開端，永不完結；仙人壽元無盡，死亡結局只可能在凡人期
+if (majorOf(state.realmIdx) >= 9) state.lifespanLeft = Math.max(state.lifespanLeft, 10000);
+if (state.lifespanLeft <= 0) {
 state.status = "dead";
 state.ending = `壽元耗盡，你在洞府中含笑坐化，肉身化作點點靈光。【系統】宿主壽終正寢，解綁中。${state.name}止步於${realmName(state.realmIdx)}，享年 ${state.age} 歲。未能飛升，終是遺憾——但這一生，值了。`;
 }
@@ -1607,11 +2144,12 @@ const orthodox = pick(ORTHODOX_SECTS);
 const demon = pick(DEMON_SECTS);
 state.systemNotice = `${state.systemNotice}【機緣降臨】${orthodox}長老與${demon}使者同時找上門，散修前輩也留下秘境寶圖——拜入正派、投身魔修血洗仇家、還是散修獨行，由你選！`;
 state.options = [
-{ label: `投身${demon}，血洗仇家`, style: "莽", risk: "魔道滅仇家", rewardHint: "拜師禮包＋魔威" },
-{ label: `拜入${orthodox}（正派）`, style: "穩", risk: "正派靠山", rewardHint: "拜師禮包＋功法" },
-{ label: "散修獨行，闖蕩江湖", style: "騷", risk: "自由撿漏", rewardHint: "秘境寶圖＋靈石" },
+{ label: `投身${demon}，血洗仇家`, style: "莽", risk: "魔道滅仇家", rewardHint: "拜師禮包＋魔威", karmaHint: "🧶 狠辣↑仇家↑・仇家遲早尋仇" },
+{ label: `拜入${orthodox}（正派）`, style: "穩", risk: "正派靠山", rewardHint: "拜師禮包＋功法", karmaHint: "🧶 人情↑威名↑・靠山人情要還" },
+{ label: "散修獨行，闖蕩江湖", style: "騷", risk: "自由撿漏", rewardHint: "秘境寶圖＋靈石", karmaHint: "🧶 機緣↑・線索指向下一場造化" },
 ];
 }
+syncIdentity(state); // 本集突破/換路線可能升格稱號，情報落後窗口從本集起算
 checkAchievements(state);
 return taskNotices;
 }
@@ -1690,7 +2228,7 @@ return RARITIES.indexOf(rarity) > RARITIES.indexOf(cap) ? cap : rarity;
 // 超出上限的溢出部分轉成長精華（overflowFrom 記原擲品級，drawOne 結算）。
 function rollRarity(state: GameState, forceMin?: Rarity): { rarity: Rarity; overflowFrom: Rarity | null } {
 const cap = poolCap(state);
-if (state.pity >= 49) {
+if (state.pity >= Math.max(29, 49 - passiveTotals(state).pity)) {
 const rolled: Rarity = Math.random() < 0.15 ? "神品" : "仙品";
 const rarity = clampToPoolCap(state, rolled);
 return { rarity, overflowFrom: rarity === rolled ? null : rolled };
@@ -1753,7 +2291,7 @@ const originBonus: Record<string, Partial<GameState>> = {
 const state: GameState = {
 name: args.name, origin: args.origin, systemType: args.systemType,
 inheritedTalent: args.inheritedTalent,
-realmIdx: 0, cultivation: 0, cultivationPool: 0, layerVersion: 3,
+realmIdx: 0, cultivation: 0, cultivationPool: 0, pendingLeap: null, layerVersion: 3,
 spiritStones: 500, luck: 10, reputation: 0,
 hp: 100, maxHp: 100, age: 16, lifespanLeft: 70,
 route: args.origin === "宗門團寵小師弟" ? "正派"
@@ -1761,7 +2299,7 @@ route: args.origin === "宗門團寵小師弟" ? "正派"
 : args.origin === "被逐出師門的煉丹學徒" ? "散修" : "未定",
 sect: args.origin === "宗門團寵小師弟" ? "青雲宗" : null,
 demonMight: args.origin === "魔修遺孤" ? 30 : 0,
-pendingFortune: false, nextFortuneTurn: rand(3, 5),
+pendingFortune: false, ascensionChoicePending: false, nextFortuneTurn: rand(3, 5),
 autoUseConsumables: true, autoDecomposeNotice: "", completedTasks: [],
 ageRemainderMonths: 0, episodeRealmCap: null,
 pendingTribulation: null, lastTribulation: null, powerBonusPct: 0,
@@ -1774,6 +2312,11 @@ tickets: args.systemType === "抽獎系統"? 5: 2,
 turn: 0, inventory: [], tasks: [],
 pity: 0, totalDraws: 0, faceSlaps: 0, breakthroughs: 0,
 prologue: "", prologueTitle: "", openingReady: false, openingGenMs: 0,
+protoAuction: null, protoCollection: [], protoStats: { auctions: 0, auctionWins: 0, stonesPlayed: 0, stoneWins: 0 },
+lastStoneTurn: -1, nextStoneTurn: 3, protoEcho: null, protoLastResult: null,
+protoContribution: { cult: 0, stones: 0, rep: 0, episodes: 0 },
+identityTitle: "", identityPrevTitle: "", identityChangedTurn: 0,
+karma: { benevolence: 0, enmity: 0, fame: 0, fortune: 0, ruthless: 0 }, karmaTags: [],
 status: "playing", ending: null, achievements: [],
 story: "", systemNotice: "", options: [], lastDelta: null, summary: "",
 };
@@ -1792,6 +2335,8 @@ if (seen.has(t.kind)) { const nt = makeTask(state, [...seen]); seen.add(nt.kind)
 seen.add(t.kind); return t;
 });
 state.rival = makeRival(state, 1);
+syncIdentity(state);
+state.protoAuction = makeAuction(state, 0); // 第一場拍賣提前排程，存錢目標從開局就存在
 const prologue = pickPrologue(args.origin, args.name);
 state.prologue = prologue.text;
 state.prologueTitle = prologue.title;
@@ -1914,6 +2459,7 @@ prepItemIds: z.array(z.string()).max(3).default([]),
 prepDrawnNames: z.array(z.string().max(30)).max(3).default([]),
 // 點推進後等背景預生成完成的毫秒（前端量測），併入本集等待統計，不假裝零等待
 waitedMs: z.number().int().min(0).max(120000).default(0),
+expectedTurn: z.number().int().min(0).default(0),
 }),
 response: z.object({ state: stateSchema, elapsedMs: z.number(), usedFallback: z.boolean(), notices: z.array(z.string()), pregenHit: z.boolean() }),
 async handler(ctx, args) {
@@ -1921,29 +2467,29 @@ const state = await loadState(ctx);
 if (!state) throw new Error("尚無存檔，請先開局");
 if (state.status!== "playing") throw new Error("本局已結束，請重開新局");
 if (state.pendingTribulation) throw new Error(`${state.pendingTribulation.kind}已至，先選渡劫方式突破至${state.pendingTribulation.targetRealm}，再推進劇情`);
+if (args.expectedTurn > 0 && args.expectedTurn !== state.turn) throw new Error("劇情已推進，請看最新一集再選");
+const fromTurn = state.turn;
 const option = state.options[args.index];
 if (!option) throw new Error("選項不存在");
-// 戰前準備：丹藥/符籙消耗一張；法寶/功法/靈寵祭出扣 1 耐久，歸零損毀消失
+// 戰前準備：丹藥/符籙消耗一張；法寶/功法/靈寵祭出扣 1 耐久，歸零損壞待修不消失
 const prepLabels: string[] = [];
 const extraNotices: string[] = [];
 const usedDurableIds = new Set<string>();
 const useDurable = (item: Item) => {
 if (usedDurableIds.has(item.id)) return;
 usedDurableIds.add(item.id);
-item.durability -= 1;
+item.durability = Math.max(0, item.durability - 1);
 if (item.durability <= 0) {
-state.inventory = state.inventory.filter((i) => i.id !== item.id);
-extraNotices.push(`💥「${item.name}」耐久耗盡，本集立功後損毀消失（重抽同名可再得）`);
+extraNotices.push(`🔧「${item.name}」${item.level > 0 ? ` +${item.level}` : ""}耐久耗盡，本集立功後損壞待修——不會消失、等級保留，去背包花靈石修復回滿就能再戰`);
 } else if (item.durability === 1) {
-extraNotices.push(`⚠️「${item.name}」耐久只剩 1，可在背包花靈石修復`);
+extraNotices.push(`⚠️「${item.name}」耐久只剩 1，可在背包花靈石修復（歸零也只是損壞待修，不會消失）`);
 }
 };
 for (const id of args.prepItemIds) {
 const item = state.inventory.find((i) => i.id === id);
 if (!item) continue;
-if (isDurable(item.type) && item.durability <= 0) {
-state.inventory = state.inventory.filter((i) => i.id !== item.id);
-extraNotices.push(`💥「${item.name}」耐久已耗盡，損毀消失`);
+if (isBroken(item)) {
+extraNotices.push(`🔧「${item.name}」損壞待修，無法祭出——先去背包花靈石修復回滿`);
 continue;
 }
 prepLabels.push(`${item.name}${item.level > 0 ? `+${item.level}` : ""}`);
@@ -1957,6 +2503,10 @@ useDurable(item);
 for (const name of args.prepDrawnNames) {
 const item = state.inventory.find((i) => i.name === name);
 if (!item) continue;
+if (isBroken(item)) {
+extraNotices.push(`🔧「${item.name}」損壞待修，無法祭出——先去背包花靈石修復回滿`);
+continue;
+}
 prepLabels.push(`${name}${item.level > 0 ? `+${item.level}` : ""}`);
 if (isDurable(item.type) && item.durability > 0) useDurable(item);
 }
@@ -2016,6 +2566,7 @@ tribulationText = `開頭承接渡劫餘威（${majorRealmName(state.realmIdx)}�
 state.lastTribulation.injected = true;
 }
 const rivalText = rivalDue ? rivalInstruction(state, false) : "";
+const echoText = protoEchoText(state);
 // 收斂式命中：背景已推演好下一集單一主線，直接結算（等待≈0）；
 // 莽/穩/騷不進劇情生成，只改獎勵結算，開頭風格句由前端模板插入。
 // 附加道具在預生成時未知，效果一句模板插入鉤子段之前（道具本就一句帶過）。
@@ -2038,24 +2589,33 @@ const paras = story.split("\n");
 paras.splice(Math.max(0, paras.length - 1), 0, sentence);
 story = paras.join("\n");
 }
+// 機緣承接：緩衝集生成時還沒玩拍賣/賭石，顯示時模板插入承接句（不清緩衝、零等待）
+if (state.protoEcho && !state.protoEcho.injected && !story.includes(state.protoEcho.text.slice(0, 12))) {
+const paras = story.split("\n");
+paras.splice(Math.min(1, paras.length), 0, `坊間還在議論：${state.protoEcho.text}。消息傳到在場眾人耳裡，看你的眼神都變了，對手更是眼紅咬牙。`);
+story = paras.join("\n");
+}
 ai = {
 turn: { story, systemNotice: cached.systemNotice, options: cached.options },
 elapsedMs: Math.max(1, Date.now() - chooseT0), usedFallback: false,
 };
 } else {
 // 未命中也走收斂主線即時生成（勿寫死應對方式），與命中時同一條劇情邏輯
-const seed = drawSeed(state);
-episodeSeed = seedLabel(seed);
+const karma = karmaInstruction(state, state.turn + 1);
+const seed = drawSeed(state, [], karma?.forcedEvent ?? "");
+episodeSeed = seedLabel(seed) + (karma ? `|${karma.tagId}` : "");
 ai = await aiAdvance(ctx, state,
-`下集交鋒：玩家將從三個具體選項擇一（${state.options.map((o) => o.label).join("／")}），三者殊途同歸回同一主線，勿寫死選了哪個，用「你早有準備」帶過，重點寫對手來回與反殺。${seedText(seed)}${keyItem ? `交鋒中自然點名一件關鍵道具「${keyItem}」一句帶過，勿羅列其他道具。` : ""}${timeText}${tribulationText}${routeInstruction}${rivalText}兌現爽法：主角大贏、反派吃癟、好處到手，結尾留鉤子。`);
+`下集交鋒：玩家將從三個具體選項擇一（${state.options.map((o) => o.label).join("／")}），三者殊途同歸回同一主線，勿寫死選了哪個，用「你早有準備」帶過，重點寫對手來回與反殺。${seedText(seed)}${karma ? karma.text : ""}${keyItem ? `交鋒中自然點名一件關鍵道具「${keyItem}」一句帶過，勿羅列其他道具。` : ""}${timeText}${tribulationText}${echoText}${routeInstruction}${rivalText}兌現爽法：主角大贏、反派吃癟、好處到手，結尾留鉤子。`);
 }
 state.pregen = null;
 const buffer = state.pregen2;
 state.pregen2 = null;
 const notices = [...extraNotices, ...applyTurn(state, ai.turn, option.style, prep, plannedDays, rivalDue, ai.elapsedMs, fortuneDue ? "天降機緣" : "", episodeSeed)];
 // 選項細節在結算兌現：選了什麼、獎勵是什麼，結算區明示
+const karmaRecordLines = recordKarma(state, option);
+if (state.protoEcho) state.protoEcho.injected = true;
 if (state.lastDelta) {
-state.lastDelta.rewards = [`抉擇「${option.label}」兌現：${option.rewardHint}`, ...state.lastDelta.rewards];
+state.lastDelta.rewards = [`✨ 抉擇兌現：${option.rewardHint}`, ...state.lastDelta.rewards, ...karmaRecordLines];
 }
 if (fortuneDue) state.nextFortuneTurn = state.turn + rand(3, 5);
 // 預生成量測入存檔：命中率與等待歷史供畫面顯示
@@ -2075,6 +2635,13 @@ state.lastChoiceStyle = option.style;
 state.lastChoiceLabel = option.label;
 state.lastChoiceThrill = option.risk;
 state.lastChoiceReward = option.rewardHint;
+// 連點/重送防覆寫：生成期間若另一請求已推進，丟棄本次結算
+{
+const db = ctx.db<typeof schema>();
+const cur = await db.select().from(schema.saves).where(eq(schema.saves.id, 1)).limit(1);
+const curTurn = cur.length ? (JSON.parse(cur[0]?.stateJson ?? "{}") as { turn?: number }).turn ?? fromTurn : fromTurn;
+if (curTurn !== fromTurn) throw new Error("劇情已推進，請看最新一集再選");
+}
 await saveState(ctx, state);
 await appendLog(ctx, state.turn, option.label, state.story, state.systemNotice);
 return { state, elapsedMs: ai.elapsedMs, usedFallback: ai.usedFallback, notices, pregenHit };
@@ -2082,35 +2649,36 @@ return { state, elapsedMs: ai.elapsedMs, usedFallback: ai.usedFallback, notices,
 }),
 
 prefetchNext: defineAction({
-description: "背景收斂式單預生成下一集主線並快取（1 倍 token、不分叉），玩家選任一具體選項直接命中、零等待推進。",
+description: "背景收斂式單預生成下一集主線並快取（1 倍 token、不分叉），玩家選任一具體選項直接命中、零等待推進；渡劫待渡期間也預生成（以渡劫成功突破為前提），渡劫互動遮住生成等待。",
 request: z.object({}),
 response: z.object({ ready: z.boolean(), turn: z.number(), genMs: z.number() }),
 async handler(ctx) {
 const state = await loadState(ctx);
-if (!state || state.status !== "playing" || state.pendingTribulation || state.options.length !== 3) {
+if (!state || state.status !== "playing" || state.options.length !== 3) {
 return { ready: false, turn: state?.turn ?? 0, genMs: 0 };
 }
 if (state.pregen?.turn === state.turn) {
 // 下一集已備好：趁玩家閱讀再往前備一集當緩衝（機緣選宗門集不備，選邊未定）
-if (state.pregen2?.turn === state.turn + 1 || state.pendingFortune) {
+if (state.pregen2?.turn === state.turn + 1 || state.pendingFortune || state.pendingTribulation) {
 return { ready: true, turn: state.turn, genMs: state.pregen.genMs };
 }
 const next = state.pregen;
 const rivalDue2 = Boolean(state.rival && state.turn + 2 >= state.rival.nextReturnTurn);
 const fortuneDue2 = state.route !== "未定" && state.turn + 2 >= state.nextFortuneTurn;
 const plannedDays2 = planSpanDays(state);
-const brief2 = stateBrief({ ...state, turn: state.turn + 1 });
+const brief2 = stateBrief({ ...state, turn: state.turn + 1 }, state.turn + 2);
 // 緩衝集種子避開近 5 集與下一集種子，連續兩集不撞事件/場景
-const seed2 = drawSeed(state, [next.seed]);
+const karma2 = karmaInstruction(state, state.turn + 2, [next.seed.split("|")[4] ?? ""]);
+const seed2 = drawSeed(state, [next.seed], karma2?.forcedEvent ?? "");
 const ai2 = await aiAdvance(ctx, state,
-`下集交鋒：玩家將從三個具體選項擇一（${next.options.map((o) => o.label).join("／")}），三者殊途同歸回同一主線，勿寫死選了哪個，用「你早有準備」帶過，重點寫對手來回與反殺。${seedText(seed2)}本集跨度約${formatSpan(plannedDays2)}，點明歲月流逝勿寫成一天。${fortuneDue2 ? "機緣事件：秘境/傳承/大比獎勵找上門，大賺。" : ""}${rivalDue2 ? rivalInstruction(state, false) : ""}兌現爽法：主角大贏、反派吃癟、好處到手，結尾留鉤子。`,
-{ brief: brief2, prevStory: next.story });
+`下集交鋒：玩家將從三個具體選項擇一（${next.options.map((o) => o.label).join("／")}），三者殊途同歸回同一主線，勿寫死選了哪個，用「你早有準備」帶過，重點寫對手來回與反殺。${seedText(seed2)}${karma2 ? karma2.text : ""}本集跨度約${formatSpan(plannedDays2)}，點明歲月流逝勿寫成一天。${fortuneDue2 ? "機緣事件：秘境/傳承/大比獎勵找上門，大賺。" : ""}${rivalDue2 ? rivalInstruction(state, false, state.turn + 2) : ""}兌現爽法：主角大贏、反派吃癟、好處到手，結尾留鉤子。`,
+{ brief: brief2, prevStory: next.story, targetTurn: state.turn + 2 });
 const fresh2 = await loadState(ctx);
 if (fresh2 && fresh2.status === "playing" && !fresh2.pendingTribulation) {
 const bufferEp = {
 turn: state.turn + 1, story: ai2.turn.story, systemNotice: ai2.turn.systemNotice,
 options: ai2.turn.options, plannedDays: plannedDays2, genMs: ai2.elapsedMs,
-seed: seedLabel(seed2),
+seed: seedLabel(seed2) + (karma2 ? `|${karma2.tagId}` : ""),
 };
 if (fresh2.turn === state.turn) {
 fresh2.pregen2 = bufferEp;
@@ -2129,7 +2697,13 @@ const turnAtStart = state.turn;
 const fortuneDue = !state.pendingFortune && state.route !== "未定" && state.turn + 1 >= state.nextFortuneTurn;
 const rivalDue = Boolean(state.rival && state.turn + 1 >= state.rival.nextReturnTurn) && !state.pendingFortune;
 const rivalText = rivalDue ? rivalInstruction(state, false) : "";
-const tribulationText = state.lastTribulation && !state.lastTribulation.injected
+const echoText = protoEchoText(state);
+// 渡劫劇情觸發：待渡期間就預生成下一集（必過，以突破至目標境界為前提寫），
+// 渡劫互動（選法＋時機抵擋）遮住生成，結束接劇情零等待
+const pendingTrib = state.pendingTribulation;
+const tribulationText = pendingTrib
+? `開頭承接渡劫餘威：主角剛以必勝之姿通過${pendingTrib.kind}、突破至${pendingTrib.targetRealm}，威壓全場、仇家膽寒，對手情報還停留在渡劫前、開場低估主角，交鋒後驚覺情報有誤。再接選擇。`
+: state.lastTribulation && !state.lastTribulation.injected
 ? `開頭承接渡劫餘威（${majorRealmName(state.realmIdx)}威壓全場），再接選擇。` : "";
 let routeInstruction = "";
 if (state.pendingFortune) {
@@ -2145,17 +2719,20 @@ routeInstruction = "舞台在村莊打村霸地主退婚家，不進宗門。";
 routeInstruction = "魔修爽點：殘害仇家煉魂奪寶，不愧疚不受罰。";
 }
 const plannedDays = planSpanDays(state);
-const seed = drawSeed(state);
+const karma = karmaInstruction(state, state.turn + 1);
+const seed = drawSeed(state, [], karma?.forcedEvent ?? "");
 const ai = await aiAdvance(ctx, state,
-`下集交鋒：玩家將從三個具體選項擇一（${state.options.map((o) => o.label).join("／")}），三者殊途同歸回同一主線，勿寫死選了哪個，用「你早有準備」帶過，重點寫對手來回與反殺。${seedText(seed)}本集跨度約${formatSpan(plannedDays)}，點明歲月流逝勿寫成一天。${tribulationText}${routeInstruction}${rivalText}兌現爽法：主角大贏、反派吃癟、好處到手，結尾留鉤子。`);
-// 生成期間玩家可能抽卡/推進：重讀最新存檔，集數未變才寫快取，絕不覆蓋新進度
+`下集交鋒：玩家將從三個具體選項擇一（${state.options.map((o) => o.label).join("／")}），三者殊途同歸回同一主線，勿寫死選了哪個，用「你早有準備」帶過，重點寫對手來回與反殺。${seedText(seed)}${karma ? karma.text : ""}本集跨度約${formatSpan(plannedDays)}，點明歲月流逝勿寫成一天。${tribulationText}${echoText}${routeInstruction}${rivalText}兌現爽法：主角大贏、反派吃癟、好處到手，結尾留鉤子。`,
+pendingTrib ? { brief: stateBrief({ ...state, realmIdx: pendingTrib.toRealmIdx, pendingTribulation: null }, state.turn + 1), prevStory: state.story } : undefined);
+// 生成期間玩家可能抽卡/推進/渡劫：重讀最新存檔，集數未變才寫快取，絕不覆蓋新進度
 const fresh = await loadState(ctx);
-if (!fresh || fresh.turn !== turnAtStart || fresh.status !== "playing") {
+if (!fresh || fresh.turn !== turnAtStart || fresh.status !== "playing"
+|| (pendingTrib && fresh.pendingTribulation && fresh.pendingTribulation.toRealmIdx !== pendingTrib.toRealmIdx)) {
 return { ready: false, turn: fresh?.turn ?? turnAtStart, genMs: ai.elapsedMs };
 }
 fresh.pregen = {
 turn: turnAtStart, story: ai.turn.story, systemNotice: ai.turn.systemNotice,
-options: ai.turn.options, plannedDays, genMs: ai.elapsedMs, seed: seedLabel(seed),
+options: ai.turn.options, plannedDays, genMs: ai.elapsedMs, seed: seedLabel(seed) + (karma ? `|${karma.tagId}` : ""),
 };
 fresh.pregenGenHistoryMs = [...fresh.pregenGenHistoryMs, ai.elapsedMs].slice(-30);
 await saveState(ctx, fresh);
@@ -2199,7 +2776,7 @@ const t1 = Date.now();
 await prefetchPromise;
 backgroundMs.push(Date.now() - t0);
 const waitedMs = Math.max(0, Date.now() - t1);
-const r = await Actions.chooseOption.handler(ctx, { index: i % 3, prepItemIds: [], prepDrawnNames: [], waitedMs });
+const r = await Actions.chooseOption.handler(ctx, { index: i % 3, prepItemIds: [], prepDrawnNames: [], waitedMs, expectedTurn: 0 });
 perceivedMs.push(Date.now() - t1);
 hits.push(r.pregenHit);
 turns.push(r.state.turn);
@@ -2215,8 +2792,13 @@ hitRate: hits.length ? hits.filter(Boolean).length / hits.length : 0,
 
 
 resolveTribulation: defineAction({
-description: "渡劫：跨大境界雷劫考驗，選硬扛/祭法寶/嗑丹三種渡法，全部成功但獎勵不同，成功才真正突破大境界。",
-request: z.object({ method: z.enum(["hard", "artifact", "pill"]) }),
+description: "渡劫：跨大境界雷劫考驗，先選硬扛/祭法寶/嗑丹再逐道時機抵擋，全部成功（必過）但獎勵不同，抵擋時機越準獎勵檔位越高，成功才真正突破大境界。",
+request: z.object({
+method: z.enum(["hard", "artifact", "pill"]),
+// 時機抵擋分數 0-100（完美 100/穩健 70/勉強 40/硬吃 15 的平均）；舊呼叫不帶＝穩健檔
+timingScore: z.number().int().min(0).max(100).default(70),
+perfectCount: z.number().int().min(0).max(12).default(0),
+}),
 response: z.object({
 state: stateSchema,
 result: z.object({
@@ -2225,6 +2807,7 @@ bolts: z.number(), boltName: z.string(), dangerLabel: z.string(),
 timeLabel: z.string(), age: z.number(),
 rewardText: z.string(), rewards: z.array(z.string()),
 powerBefore: z.number(), powerAfter: z.number(), powerGain: z.number(),
+timingScore: z.number(), timingLabel: z.string(), perfectCount: z.number(),
 }),
 notices: z.array(z.string()),
 }),
@@ -2291,8 +2874,35 @@ state.tickets += 1;
 rewards.push(`💊 服下「${pillName}」渡劫`, `⏳ 壽元 +${extraLife} 年`, `🍀 氣運 +${luckGain}`, "🎟 抽卡券 +1");
 narrative = `${state.name}嗑下「${pillName}」迎上${pending.kind}——${pending.dangerLabel}，藥力化作護體靈光，${pending.bolts} 道${pending.boltName}劈在光罩上如雨打芭蕉，渡劫後神清氣爽、壽元大漲，圍觀者羨慕得眼睛發紅。`;
 }
+// 時機抵擋獎勵檔位：必過不變，操作決定加碼——完美檔多戰力與靈石，穩健檔小加碼，驚險檔只有基礎獎勵
+const timingLabel = args.timingScore >= 85 ? "完美渡劫" : args.timingScore >= 60 ? "穩健渡劫" : "驚險渡劫";
+if (args.timingScore >= 85) {
+state.powerBonusPct += 2;
+const bonusStones = 600 * (1 + toMajor);
+state.spiritStones += bonusStones;
+state.tickets += 1;
+rewards.push(`🎯 ${timingLabel}（抵擋 ${args.timingScore} 分・完美 ${args.perfectCount} 道）：永久戰力 +2%・靈石 +${bonusStones}・抽卡券 +1`);
+narrative += "每道天雷落下的瞬間都被精準擋下，圍觀者直呼這不是渡劫，是在戲耍天道。";
+} else if (args.timingScore >= 60) {
+const bonusStones = 250 * (1 + toMajor);
+state.spiritStones += bonusStones;
+rewards.push(`🎯 ${timingLabel}（抵擋 ${args.timingScore} 分・完美 ${args.perfectCount} 道）：靈石 +${bonusStones}`);
+} else {
+rewards.push(`🎯 ${timingLabel}（抵擋 ${args.timingScore} 分）：有驚無險，基礎獎勵照領——下次抓準天雷落下的瞬間再抵擋，獎勵更高`);
+}
 // 跨大境界共同結算：渡劫成功才真正跨境
 state.realmIdx = pending.toRealmIdx;
+// 機緣跳階：抵擋 90 分以上天雷淬體入髓，跨境後額外再破一層（築基後一階一階升，唯機緣跳階）
+const tribLeap = args.timingScore >= 90 ? 1 : 0;
+if (tribLeap > 0) {
+state.realmIdx += tribLeap;
+state.breakthroughs += tribLeap;
+bumpTasks(state, "breakthrough", tribLeap);
+state.maxHp += 10 * tribLeap;
+rewards.push(`🌟 抵擋 ${args.timingScore} 分，天雷淬體入髓，修為連破至${realmName(state.realmIdx)}！`);
+narrative += `天雷餘威化作精純靈氣灌入經脈，境界竟再上一層，直達${realmName(state.realmIdx)}，圍觀者倒吸一口涼氣。`;
+}
+const finalRealm = realmName(state.realmIdx);
 state.cultivation = Math.min(pending.overflow, CULT_THRESHOLD - 1);
 const overflowExcess = Math.max(0, pending.overflow - (CULT_THRESHOLD - 1));
 if (overflowExcess > 0) {
@@ -2306,6 +2916,7 @@ const tribTimeLabel = advanceTime(state, tribYears * 365);
 rewards.push(`⏳ 歲月 +${tribTimeLabel}（閉關渡劫，現年 ${state.age} 歲）`);
 state.pendingTribulation = null;
 state.breakthroughs += 1;
+syncIdentity(state); // 跨大境界稱號升格，情報落後 2 集窗口起算
 bumpTasks(state, "breakthrough", 1);
 const lifeGain = 40 + toMajor * 60;
 const stonesGain = 500 * (1 + toMajor);
@@ -2315,29 +2926,34 @@ state.hp = state.maxHp;
 const ticketGain = 2 + Math.ceil(toMajor / 2);
 state.tickets += ticketGain;
 state.spiritStones += stonesGain;
-rewards.unshift(`🎉 ${successWord}・突破至${pending.targetRealm}（${pending.dangerLabel}）`,
+rewards.unshift(`🎉 ${successWord}・突破至${finalRealm}（${pending.dangerLabel}）`,
 `⏳ 壽元 +${lifeGain} 年`, `💎 靈石 +${stonesGain}`, `🎟 抽卡券 +${ticketGain}`, "❤️ 氣血補滿");
 const rewardText = rewards.join("；");
 narrative = `閉關${tribTimeLabel}蓄勢後，${narrative}`;
 state.lastTribulation = {
-kind: pending.kind, method: args.method, targetRealm: pending.targetRealm,
+kind: pending.kind, method: args.method, targetRealm: finalRealm,
 rewardText, narrative, turn: state.turn, injected: false,
 };
-state.systemNotice = `【系統】${successWord}！${state.name}以「${methodLabel}」通過${pending.kind}，突破至${pending.targetRealm}！`;
+state.systemNotice = `【系統】${successWord}！${state.name}以「${methodLabel}」通過${pending.kind}，突破至${finalRealm}！`;
 const powerAfter = powerOf(state);
 const powerGain = Math.max(1, powerAfter - powerBefore);
 if (state.lastDelta) {
 state.lastDelta = {
 ...state.lastDelta,
-breakthrough: pending.targetRealm, breakthroughKind: "tribulation", tribulationKind: "",
+breakthrough: finalRealm, breakthroughKind: "tribulation", tribulationKind: "",
 powerGain,
 rewards: [...state.lastDelta.rewards.filter((r) => !r.startsWith("⚡")),
-`${pending.kind === "築基試煉" ? "🏯" : "⚡"} ${successWord}・${pending.targetRealm}（${methodLabel}）`],
+`${pending.kind === "築基試煉" ? "🏯" : "⚡"} ${successWord}・${finalRealm}（${methodLabel}）`],
 };
 }
-if (state.realmIdx >= REALMS.length * LAYERS) {
-state.status = "ascended";
-state.ending = `${pending.kind}——${pending.dangerLabel}，${pending.bolts} 道${pending.boltName}劈落，你以「${methodLabel}」硬生生扛下最後一道天劫。霞光萬道，仙門洞開——${state.name}，白日飛升！回首來路，從${state.origin}到今日仙人，這一路的嘲諷、追殺與機緣，都成了登仙的階梯。`;
+if (toMajor === 9 || toMajor >= 15) state.ascensionChoicePending = true; // 飛升/登天道：給選擇不強制結束
+if (pending.toRealmIdx === 81) {
+// 飛升仙界篇：不是結局，是新舞台開端（真仙→金仙→太乙→大羅→準聖→聖人→天道，無盡延續）
+state.lifespanLeft = Math.max(state.lifespanLeft, 10000);
+rewards.push("🌈 白日飛升・仙界篇開啟：仙門之後，真仙只是起點");
+state.systemNotice = `【系統】白日飛升！${state.name}踏入仙界篇——真仙、金仙、太乙、大羅、準聖、聖人、天道，修仙之路無盡延續！`;
+if (state.lastDelta) state.lastDelta = { ...state.lastDelta,
+rewards: [...state.lastDelta.rewards, "🌈 白日飛升・仙界篇開啟"] };
 }
 const notices = settleTasks(state);
 checkAchievements(state);
@@ -2346,10 +2962,11 @@ await appendLog(ctx, state.turn, `【渡劫】${methodLabel}`, narrative, state.
 return {
 state,
 result: {
-kind: pending.kind, method: args.method, methodLabel, targetRealm: pending.targetRealm,
+kind: pending.kind, method: args.method, methodLabel, targetRealm: finalRealm,
 bolts: pending.bolts, boltName: pending.boltName, dangerLabel: pending.dangerLabel,
 timeLabel: tribTimeLabel, age: state.age,
 rewardText, rewards, powerBefore, powerAfter, powerGain,
+timingScore: args.timingScore, timingLabel, perfectCount: args.perfectCount,
 },
 notices,
 };
@@ -2427,7 +3044,7 @@ const bulk = count > 10;
 const autoUsed = drawn.filter((d) => d.autoKind === "use");
 if (autoUsed.length) {
 notices.push(bulk
-? `💊 自動服用 ${autoUsed.length} 件（修為入修為池，推進劇情時釋放）`
+? `💊 自動服用 ${autoUsed.length} 件`
 : `💊 自動服用 ${autoUsed.length} 件：${autoUsed.map((d) => `${d.name}（${d.autoEffect}）`).join("、")}`);
 }
 const decomposed = drawn.filter((d) => d.autoKind === "decompose");
@@ -2533,7 +3150,7 @@ return { state, shop: shopFor(state), message: [base, ...notices].join("；") };
 }),
 
 repairItem: defineAction({
-description: "花靈石修復法寶/功法/靈寵的耐久，補滿為止，費用隨境界與稀有度計算。",
+description: "花靈石修復法寶/功法/靈寵的耐久（含耐久歸零損壞待修、+10 滿級裝備），補滿為止，費用隨品級與境界計算，裝備永不因耐久消失。",
 request: z.object({ itemId: z.string().min(1)}),
 response: z.object({ state: stateSchema, message: z.string() }),
 async handler(ctx, args) {
@@ -2549,12 +3166,12 @@ if (state.spiritStones < cost) throw new Error(`靈石不足，修復「${item.n
 state.spiritStones -= cost;
 item.durability = item.maxDurability;
 await saveState(ctx, state);
-return { state, message: `🔧 修復「${item.name}」耐久補滿（${item.maxDurability}/${item.maxDurability}），靈石 -${cost}` };
+return { state, message: `🔧 修復「${item.name}」${item.level > 0 ? ` +${item.level}` : ""}耐久補滿（${item.maxDurability}/${item.maxDurability}），靈石 -${cost}，戰力恢復生效` };
 },
 }),
 
 decomposeItems: defineAction({
-description: "分解背包物品換靈石：可指定單件（耐久道具整件分解），或批量分解全部凡品與靈品。",
+description: "分解背包物品換靈石：可指定單件或批量分解凡品與靈品；法寶/功法/靈寵等耐久裝備不可分解，只能修復。",
 request: z.object({ itemId: z.string().min(1).nullable().default(null), lowRarityBulk: z.boolean().default(false) }),
 response: z.object({ state: stateSchema, message: z.string() }),
 async handler(ctx, args) {
@@ -2565,13 +3182,15 @@ const valueOf = (i: Item) => (i.rarity === "凡品" ? 5 : i.rarity === "靈品" 
 let stones = 0;
 let count = 0;
 if (args.lowRarityBulk) {
-const targets = state.inventory.filter((i) => i.rarity === "凡品" || i.rarity === "靈品");
-if (!targets.length) throw new Error("背包裡沒有凡品或靈品可分解");
+// 耐久裝備（法寶/功法/靈寵）永不批量分解，+10 滿級不會被誤刪
+const targets = state.inventory.filter((i) => (i.rarity === "凡品" || i.rarity === "靈品") && !isDurable(i.type));
+if (!targets.length) throw new Error("背包裡沒有凡品或靈品可分解（裝備不參與批量分解）");
 for (const t of targets) { stones += valueOf(t) * t.count; count += t.count; }
-state.inventory = state.inventory.filter((i) => i.rarity !== "凡品" && i.rarity !== "靈品");
+state.inventory = state.inventory.filter((i) => !((i.rarity === "凡品" || i.rarity === "靈品") && !isDurable(i.type)));
 } else if (args.itemId) {
 const item = state.inventory.find((i) => i.id === args.itemId);
 if (!item) throw new Error("背包裡沒有這件物品");
+if (isDurable(item.type)) throw new Error(`「${item.name}」是裝備，不可分解——耐久歸零只是損壞待修，去背包花靈石修復即可`);
 stones = valueOf(item);
 count = 1;
 item.count -= 1;
@@ -2586,7 +3205,7 @@ return { state, message: `♻️ 分解 ${count} 件物品，靈石 +${stones}` 
 }),
 
 useAllConsumables: defineAction({
-description: "一鍵服用背包中全部丹藥與消耗品，修為入修為池、推進劇情結算時依每集 1-3 層封頂釋放，不直接破境。",
+description: "一鍵服用背包中全部丹藥與消耗品，修為入修為池蓄勢、推進劇情結算時依本集層數封頂釋放（煉氣 1-3 層、築基後每集 1 層、機緣集連破 2-3 層），不直接破境。",
 request: z.object({}),
 response: z.object({ state: stateSchema, message: z.string() }),
 async handler(ctx) {
@@ -2616,7 +3235,273 @@ const state = await loadState(ctx);
 if (!state) throw new Error("尚無存檔，請先開局");
 state.autoUseConsumables = args.enabled;
 await saveState(ctx, state);
-return { state, message: args.enabled ? "💊 自動服用已開啟：抽到或買到的丹藥消耗品即時入修為池，推進劇情時釋放突破" : "自動服用已關閉：丹藥會進背包，手動服用" };
+return { state, message: args.enabled ? "💊 自動服用已開啟：抽到或買到的丹藥消耗品即時服用" : "自動服用已關閉：丹藥會進背包，手動服用" };
+},
+}),
+
+settleAuction: defineAction({
+description: "拍賣會競拍結算：劇情觸發——推進到排程集時先進競拍、背後同時生成劇情，競拍結束接劇情（未到集數不可結算，錯過補拍不消失），得標扣靈石得壓軸被動寶物，搶奪半效，放棄得安慰獎；結算注入下一集劇情。",
+request: z.object({
+result: z.enum(["win", "rob", "fold"]),
+finalPrice: z.number().int().min(0).max(100000000).default(0),
+}),
+response: z.object({ state: stateSchema, message: z.string(), itemLabel: z.string(), debut: debutSchema }),
+async handler(ctx, args) {
+const state = await loadState(ctx);
+if (!state) throw new Error("尚無存檔，請先開局");
+if (state.status !== "playing") throw new Error("本局已結束");
+const auction = state.protoAuction ?? makeAuction(state, state.turn);
+// 依集數開拍：未到排程集數不可提前進場（先推進劇情存錢）；錯過排程不消失，補拍場照常競拍
+if (state.turn < auction.eventTurn) {
+throw new Error(`拍賣會第 ${auction.eventTurn} 集開拍，還差 ${auction.eventTurn - state.turn} 集——推進到該集會自動進場競拍，先存錢，壓軸「${auction.itemName}」約需 💎 ${auction.threshold}`);
+}
+const makeup = state.turn > auction.eventTurn;
+const beforeStones = state.spiritStones;
+const beforePower = powerOf(state);
+state.protoStats.auctions += 1;
+let message = "";
+let itemLabel = "";
+let debut: z.infer<typeof debutSchema> = null;
+const rivalName = state.rival?.name ?? "宿敵";
+const auctionDef = AUCTION_EXCLUSIVE.find((i) => i.name === auction.itemName);
+if (args.result === "win") {
+if (args.finalPrice < Math.round(auction.threshold * 0.4)) throw new Error("成交價低於起拍底價，競拍未成立");
+if (args.finalPrice > state.spiritStones) throw new Error(`靈石不足：成交價 💎 ${args.finalPrice}，你只有 💎 ${state.spiritStones}`);
+state.spiritStones -= args.finalPrice;
+debut = auctionDef ? grantPassive(state, auctionDef, 1) : null;
+itemLabel = `${auction.rarity}被動寶物「${auction.itemName}」（${auctionDef?.passiveLabel ?? ""}，永久生效）`;
+state.protoStats.auctionWins += 1;
+state.faceSlaps += 1;
+state.reputation += 40;
+message = `🔨 落錘！你以 💎 ${args.finalPrice} 拍下${itemLabel}，當眾壓「${rivalName}」一頭，聲望 +40`;
+} else if (args.result === "rob") {
+// 軟門檻搶奪路線：錢不夠不卡關，被動效果減半到手＋聲望，代價是效果打折且不可重複取得
+debut = auctionDef ? grantPassive(state, auctionDef, 0.5) : null;
+itemLabel = `${auction.rarity}被動寶物「${auction.itemName}」（${auctionDef?.passiveLabel ?? ""}，搶奪半效）`;
+state.reputation += 15;
+state.faceSlaps += 1;
+message = `⚔️ 競拍輸了又如何——你當場動手搶下${itemLabel}，「${rivalName}」氣得跳腳，聲望 +15（軟門檻：不卡主線，被動效果減半）`;
+} else {
+state.tickets += 1;
+const consolation = 150 * (1 + majorOf(state.realmIdx));
+state.spiritStones += consolation;
+message = `🤷 你放棄競拍，「${rivalName}」拍下「${auction.itemName}」得意洋洋——系統安慰獎：抽卡券 +1、靈石 +${consolation}，存夠錢下次壓回來`;
+}
+if (makeup) message = `🗓 補拍場（原定第 ${auction.eventTurn} 集，錯過不消失）：${message}`;
+// 機緣跳階：拍賣得寶（得標/搶奪）靈氣灌體，下一集額外連破 1-2 層（築基後才發）
+const auctionLeap = args.result !== "fold"
+? grantLeap(state, `${args.result === "win" ? "拍下" : "搶下"}「${auction.itemName}」`)
+: null;
+if (auctionLeap) message += `。${auctionLeap}`;
+state.protoAuction = makeAuction(state, state.turn);
+message += "。拍賣會散場，眾人議論紛紛";
+// 結算注入下一集劇情＋前後對照存檔（機緣頁/劇情頁可見效果）
+state.protoEcho = {
+kind: "拍賣會",
+text: (args.result === "win"
+? `你在拍賣會以 💎 ${args.finalPrice} 當眾拍下「${auction.itemName}」，壓「${rivalName}」一頭`
+: args.result === "rob"
+? `你在拍賣會當場搶下「${auction.itemName}」，「${rivalName}」氣得跳腳放話報復`
+: `「${rivalName}」在拍賣會拍下「${auction.itemName}」得意洋洋，你放話下次壓回來`)
++ (auctionLeap ? "，寶物靈氣灌體，修為隱隱鬆動" : ""),
+createdTurn: state.turn, injected: false,
+};
+state.protoLastResult = {
+kind: "拍賣會",
+title: args.result === "win" ? `得標「${auction.itemName}」` : args.result === "rob" ? `搶下「${auction.itemName}」（半效）` : `放棄「${auction.itemName}」`,
+detail: message,
+beforeStones, afterStones: state.spiritStones,
+beforePower, afterPower: powerOf(state),
+passiveLabel: debut ? `${debut.passiveLabel}${debut.strength < 1 ? "（半效）" : ""}・永久生效` : "",
+turn: state.turn,
+};
+const notices = settleTasks(state);
+checkAchievements(state);
+await saveState(ctx, state);
+await appendLog(ctx, state.turn, "【拍賣會】競拍", message, `【系統】拍賣會結算完成。`);
+return { state, message: [message, ...notices].join("；"), itemLabel, debut };
+},
+}),
+
+settleStone: defineAction({
+description: "賭石三段切結算：劇情觸發——推進到坊市集（每 3-4 集）時先進賭石攤、背後同時生成劇情，切完接劇情；選石線索與開窗見色影響機率，停手穩拿出價、全切才出被動寶物；結算注入下一集劇情並排下次坊市集。",
+request: z.object({
+tier: z.number().int().min(0).max(2),
+// 選石線索淨分（松花/蟒帶/霧層為正，裂紋/粗糙為負），伺服器夾限防灌水
+clueScore: z.number().int().min(-3).max(4).default(0),
+// 開窗見色訊號：green 見綠 / fog 見霧 / white 見白 / crack 見裂
+windowSignal: z.enum(["green", "fog", "white", "crack"]).default("fog"),
+// 停手深度：stop1 開窗停手 / stop2 深切停手 / full 全切到底
+depth: z.enum(["stop1", "stop2", "full"]).default("full"),
+// 深切訊號：full-green 滿綠 / extend 色帶延伸 / broken 色根斷裂
+secondSignal: z.enum(["full-green", "extend", "broken"]).nullable().default(null),
+}),
+response: z.object({
+state: stateSchema, outcome: z.enum(["bust", "stones", "treasure"]),
+cost: z.number(), stonesDelta: z.number(), message: z.string(), itemLabel: z.string(), debut: debutSchema,
+}),
+async handler(ctx, args) {
+const state = await loadState(ctx);
+if (!state) throw new Error("尚無存檔，請先開局");
+if (state.status !== "playing") throw new Error("本局已結束");
+const scale = 1 + majorOf(state.realmIdx);
+const cost = ([200, 600, 1500][args.tier] ?? 200) * scale;
+if (state.spiritStones < cost) throw new Error(`靈石不足，買這塊原石需要 💎 ${cost}`);
+// 坊市集排程守衛：未到坊市集不可提前切石（錯過不消失，之後推進補切）
+if (state.nextStoneTurn > 0 && state.turn < state.nextStoneTurn) {
+throw new Error(`坊市集還沒到——推進劇情，路過坊市時會自動進賭石攤`);
+}
+if (state.lastStoneTurn === state.turn) {
+throw new Error(`本集已切過一塊原石——下次坊市第 ${Math.max(state.nextStoneTurn, state.turn + 1)} 集，推進到該集自動進攤`);
+}
+const beforeStones = state.spiritStones;
+const beforePower = powerOf(state);
+state.lastStoneTurn = state.turn;
+state.spiritStones -= cost;
+state.protoStats.stonesPlayed += 1;
+let outcome: "bust" | "stones" | "treasure";
+let stonesDelta = -cost;
+let message = "";
+let itemLabel = "";
+let debut: z.infer<typeof debutSchema> = null;
+const signalLabel = { green: "開窗見綠", fog: "開窗見霧", white: "開窗見白", crack: "開窗見裂" }[args.windowSignal];
+if (args.depth === "stop1") {
+// 開窗停手：圍觀者當場出價買走，穩拿不賭——見綠賺、見白認賠出場
+const mult = { green: 1.45, fog: 1.05, white: 0.5, crack: 0.35 }[args.windowSignal];
+const back = Math.round(cost * mult);
+state.spiritStones += back;
+stonesDelta = back - cost;
+outcome = stonesDelta >= 0 ? "stones" : "bust";
+if (outcome === "stones") state.protoStats.stoneWins += 1;
+message = stonesDelta >= 0
+? `🤝 ${signalLabel}，你見好就收，圍觀商人當場出價 💎 ${back} 買走原石，淨賺 💎 ${stonesDelta}——穩穩落袋，不賭那一刀`
+: `🤝 ${signalLabel}，你果斷停手止損，商人只出 💎 ${back}，淨虧 💎 ${-stonesDelta}——再切下去只會更慘，止損也是本事`;
+} else if (args.depth === "stop2") {
+// 深切停手：色帶訊號決定出價，滿綠大賺、斷裂認賠
+const second = args.secondSignal ?? "extend";
+const mult = { "full-green": 1.7, extend: 1.1, broken: 0.35 }[second];
+const back = Math.round(cost * mult);
+state.spiritStones += back;
+stonesDelta = back - cost;
+outcome = stonesDelta >= 0 ? "stones" : "bust";
+if (outcome === "stones") state.protoStats.stoneWins += 1;
+const secondLabel = { "full-green": "深切滿綠", extend: "色帶延伸", broken: "色根斷裂" }[second];
+message = stonesDelta >= 0
+? `🤝 ${secondLabel}！你停手讓商人接盤，成交 💎 ${back}，淨賺 💎 ${stonesDelta}——貪心有度，落袋為安`
+: `🤝 ${secondLabel}，你停手止損，商人出價 💎 ${back}，淨虧 💎 ${-stonesDelta}——幸好沒全切，碎靈石都撈不回來`;
+} else {
+// 全切到底：線索＋見色＋深切訊號一起影響切漲機率，被動寶物只有全切才出
+const luckBoost = Math.min(0.12, Math.max(0, state.luck) / 800);
+const clueBoost = args.clueScore * 0.035;
+const signalBoost = { green: 0.12, fog: 0.04, white: -0.06, crack: -0.1 }[args.windowSignal];
+const secondBoost = args.secondSignal === "full-green" ? 0.14
+: args.secondSignal === "extend" ? 0.05
+: args.secondSignal === "broken" ? -0.12 : 0;
+const treasureChance = Math.max(0.03, 0.16 + args.tier * 0.05 + luckBoost + clueBoost + signalBoost + secondBoost);
+const stonesChance = Math.max(0.1, 0.34 + clueBoost + signalBoost * 0.5);
+const roll = Math.random();
+if (roll < treasureChance) {
+outcome = "treasure";
+const rarity = args.tier === 2 && Math.random() < 0.35 ? "仙品" : "寶品";
+const owned = new Set(state.protoCollection.map((e) => e.name));
+const pool = STONE_EXCLUSIVE.filter((c) => c.rarity === rarity && !owned.has(c.name));
+const fallbackPool = STONE_EXCLUSIVE.filter((c) => !owned.has(c.name));
+if (!fallbackPool.length) {
+outcome = "stones";
+const back = Math.round(cost * 2);
+state.spiritStones += back;
+stonesDelta = back - cost;
+message = `✨ 全切到底，切出靈石礦心！回本 💎 ${back}，淨賺 💎 ${stonesDelta}（賭石限定被動已收集完）`;
+} else {
+const def = pick(pool.length ? pool : fallbackPool);
+debut = grantPassive(state, def, 1);
+itemLabel = `${def.rarity}被動寶物「${def.name}」（${def.passiveLabel}，永久生效）`;
+message = `✨ 全切到底，切漲了！原石裡封著賭石限定${itemLabel}，全場倒吸一口涼氣`;
+}
+state.protoStats.stoneWins += 1;
+} else if (roll < treasureChance + stonesChance) {
+outcome = "stones";
+const back = Math.round(cost * (1.2 + Math.random() * 0.8));
+state.spiritStones += back;
+stonesDelta = back - cost;
+message = `💎 全切到底，切出靈石礦心！回本 💎 ${back}，淨賺 💎 ${stonesDelta}`;
+state.protoStats.stoneWins += 1;
+} else {
+outcome = "bust";
+const back = Math.round(cost * (0.2 + Math.random() * 0.3));
+state.spiritStones += back;
+stonesDelta = back - cost;
+message = `🪨 全切到底，開垮了，石心只有碎靈石 💎 ${back}（淨虧 💎 ${-stonesDelta}）——賭石有風險，下塊見真章`;
+}
+}
+// 機緣跳階：賭石切出寶物或大漲（淨賺達成本七成以上）靈髓灌體，下一集連破跳階
+const stoneLeap = outcome === "treasure"
+? grantLeap(state, `切出「${debut?.name ?? "賭石限定寶物"}」`)
+: stonesDelta >= Math.round(cost * 0.7)
+? grantLeap(state, "賭石大漲，靈髓灌體")
+: null;
+if (stoneLeap) message += `。${stoneLeap}`;
+// 結算注入下一集劇情＋前後對照存檔
+state.protoEcho = {
+kind: "賭石",
+text: (outcome === "treasure"
+? `你在賭石攤全切到底，切出「${debut?.name ?? "賭石限定寶物"}」，全場倒吸一口涼氣`
+: outcome === "stones"
+? `你在賭石攤切石淨賺 💎 ${stonesDelta}，圍觀商人搶著跟你攀關係`
+: `你在賭石攤切石淨虧 💎 ${-stonesDelta}，攤主笑得合不攏嘴，你放話下塊見真章`)
++ (stoneLeap ? "，靈髓灌體，修為隱隱鬆動" : ""),
+createdTurn: state.turn, injected: false,
+};
+state.protoLastResult = {
+kind: "賭石",
+title: outcome === "treasure" ? `切出「${debut?.name ?? "被動寶物"}」` : outcome === "stones" ? `切漲淨賺 💎 ${stonesDelta}` : `切垮淨虧 💎 ${-stonesDelta}`,
+detail: message,
+beforeStones, afterStones: state.spiritStones,
+beforePower, afterPower: powerOf(state),
+passiveLabel: debut ? `${debut.passiveLabel}・永久生效` : "",
+turn: state.turn,
+};
+state.nextStoneTurn = state.turn + rand(3, 4); // 下次坊市集排程（劇情觸發）
+message += "。賭石攤收攤，圍觀者還在議論";
+const notices = settleTasks(state);
+checkAchievements(state);
+await saveState(ctx, state);
+return { state, outcome, cost, stonesDelta, message: [message, ...notices].join("；"), itemLabel, debut };
+},
+}),
+
+ascensionChoice: defineAction({
+description: "飛升/登天道後的選擇：continue 繼續仙界篇無盡爽下去；rebirth 重生回煉氣一層，保留專屬被動寶物、稱號繼承天賦、靈根與成就。永不強制結束。",
+request: z.object({ choice: z.enum(["continue", "rebirth"]) }),
+response: z.object({ state: stateSchema, message: z.string() }),
+async handler(ctx, args) {
+const state = await loadState(ctx);
+if (!state) throw new Error("尚無存檔，請先開局");
+if (!state.ascensionChoicePending && state.realmIdx < 81) throw new Error("尚未飛升，沒有這個選擇");
+if (args.choice === "continue") {
+state.ascensionChoicePending = false;
+await saveState(ctx, state);
+return { state, message: `🌈 繼續${majorOf(state.realmIdx) >= 15 ? "天道之上" : "仙界篇"}，爽下去——修仙之路無盡延續` };
+}
+// 重生繼承：被動寶物/稱號/靈根/成就保留，其餘重來
+const title = state.identityTitle || realmName(state.realmIdx);
+const fresh = createInitialState({
+name: state.name,
+origin: (ORIGINS as readonly string[]).includes(state.origin) ? state.origin as (typeof ORIGINS)[number] : "村莊少年",
+systemType: (SYSTEMS as readonly string[]).includes(state.systemType) ? state.systemType as (typeof SYSTEMS)[number] : "抽獎系統",
+inheritedTalent: `前世・${title}`.slice(0, 40),
+});
+fresh.protoCollection = state.protoCollection;
+fresh.protoStats = state.protoStats;
+fresh.achievements = state.achievements;
+fresh.spiritRoot = { tier: state.spiritRoot.tier, essence: 0 };
+fresh.tickets += 10;
+const db = ctx.db<typeof schema>();
+await db.delete(schema.storyLog);
+await db.delete(schema.saves);
+await saveState(ctx, fresh);
+ctx.invalidateQueries();
+return { state: fresh, message: `♻️ 重生歸來：保留被動寶物 ${fresh.protoCollection.length} 件、稱號「前世・${title}」、${rootName(fresh)}與成就，抽卡券 +10——這一世，從煉氣一層重新打臉` };
 },
 }),
 

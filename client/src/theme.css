@@ -246,4 +246,45 @@ body {
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
     min-height: 2rem;
   }
+  /* 按鈕在 flex 欄容器（彈窗）內容超高時不可被壓縮，否則文字溢出底部被裁切 */
+  button { flex-shrink: 0; line-height: 1.5; }
+}
+
+/* 機緣互動原型：拍賣落錘/價格跳動/賭石裂光 */
+@keyframes hammer-swing { 0%{transform:rotate(-38deg)} 55%{transform:rotate(14deg)} 75%{transform:rotate(-6deg)} 100%{transform:rotate(0)} }
+.hammer-swing { transform-origin: 20% 85%; animation: hammer-swing 0.55s ease-out both; }
+@keyframes price-pop { 0%{transform:scale(1.35)} 100%{transform:scale(1)} }
+.price-pop { animation: price-pop 0.35s ease-out both; }
+@keyframes crowd-in { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+.crowd-in { animation: crowd-in 0.4s ease-out both; }
+@keyframes stone-shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-4px) rotate(-1deg)} 75%{transform:translateX(4px) rotate(1deg)} }
+.stone-shake { animation: stone-shake 0.28s ease-in-out infinite; }
+@keyframes stone-reveal { 0%{transform:scale(0.7);opacity:0;filter:brightness(2.4)} 60%{transform:scale(1.12);opacity:1} 100%{transform:scale(1);filter:brightness(1)} }
+.stone-reveal { animation: stone-reveal 0.7s cubic-bezier(0.2,0.8,0.3,1.2) both; }
+@keyframes bid-flash { 0%{background:rgba(255,200,60,0.35)} 100%{background:transparent} }
+.bid-flash { animation: bid-flash 0.7s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .hammer-swing,.price-pop,.crowd-in,.stone-shake,.stone-reveal,.bid-flash{animation:none}
+}
+
+/* 專屬被動寶物登場：金光爆發＋大字浮現 */
+@keyframes debut-burst { 0%{opacity:0;transform:scale(0.4) rotate(-8deg)} 55%{opacity:1;transform:scale(1.15) rotate(2deg)} 100%{transform:scale(1) rotate(0)} }
+.debut-burst { animation: debut-burst 0.8s cubic-bezier(0.2,0.8,0.3,1.25) both; }
+@keyframes debut-rays { from{transform:rotate(0deg)} to{transform:rotate(360deg)} }
+.debut-rays { animation: debut-rays 14s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .debut-burst,.debut-rays{animation:none} }
+
+/* 機緣互動 v2：時機光圈/切石進度/寶物登場分段 */
+@keyframes timing-ring { 0%{transform:scale(2.1);opacity:0.25} 82%{opacity:1} 100%{transform:scale(1);opacity:1} }
+.timing-ring { animation: timing-ring linear both; }
+@keyframes cut-progress { from{width:0%} to{width:100%} }
+.cut-progress { animation: cut-progress linear both; }
+@keyframes debut-pillar { 0%{opacity:0;transform:translateX(-50%) scaleX(0.2)} 45%{opacity:1} 100%{opacity:0.85;transform:translateX(-50%) scaleX(1)} }
+.debut-pillar { animation: debut-pillar 0.9s ease-out both; }
+@keyframes debut-char { 0%{opacity:0;transform:translateY(18px) scale(1.7);filter:blur(5px)} 100%{opacity:1;transform:none;filter:blur(0)} }
+.debut-char { animation: debut-char 0.45s cubic-bezier(0.2,0.8,0.3,1.2) both; }
+@keyframes debut-stamp { 0%{opacity:0;transform:rotate(28deg) scale(2.4)} 60%{opacity:1;transform:rotate(12deg) scale(0.92)} 100%{opacity:1;transform:rotate(12deg) scale(1)} }
+.debut-stamp { animation: debut-stamp 0.4s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .timing-ring,.cut-progress,.debut-pillar,.debut-char,.debut-stamp{animation:none}
 }
