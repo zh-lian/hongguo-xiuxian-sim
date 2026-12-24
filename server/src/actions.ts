@@ -200,7 +200,7 @@ bolts: z.number().default(3), boltName: z.string().default("青雷"),
 boltColor: z.string().default("#3fd8c7"), dangerLabel: z.string().default("三道青雷，雷雲初聚"),
 });
 // 小丑宿敵：開局依出身生成一位固定對手，第一集羞辱主角被打臉，之後每 3-5 集
-// 帶逐級升級的外援回歸再被打臉；她的境界停滯緩漲，與主角差距越拉越大，
+// 帶逐級升級的外援回歸再被打臉；她的境界下限隨主角大境界緩升（永遠只慢約一境、靠靠山叫囂），
 // 台詞從輕蔑→不甘→不敢置信→悔恨→仰望。徹底跟不上後退場，換新舞台宿敵。
 const rivalSchema = z.object({
 name: z.string(), archetype: z.string(), relation: z.string(),
@@ -212,6 +212,7 @@ nextReturnTurn: z.number().default(4), lastReturnTurn: z.number().default(0),
 generation: z.number().default(1),
 lastInterval: z.number().default(0), // 上次回歸間隔，下次錯開不重複
 status: z.enum(["active", "admirer"]).default("active"),
+boostReason: z.string().default(""), // 靠山灌頂/嗑藥速成的升級理由，下次回歸劇情交代、根基虛浮
 });
 type Rival = z.infer<typeof rivalSchema>;
 const lastTribulationSchema = z.object({
@@ -350,7 +351,7 @@ return enemyOf(state.realmIdx);
 // ---------- 小丑宿敵 ----------
 // 網文套路：退婚女配（嫌貧愛富甩退婚書）/冒牌貨假少爺（鳩佔鵲巢）/宗門小師妹
 // （團寵跋扈）。固定名字＋口頭禪＋標誌動作讓讀者一眼認出；每次回歸外援升級一級
-// （師兄→長老→宗主→老祖），本人境界卻停滯，差距與悔恨同步放大。
+// （師兄→長老→宗主→老祖），本人永遠慢主角約一個大境界，差距與悔恨同步放大。
 const RIVAL_DEFS: Record<string, {
 names: string[]; relation: string; catchphrases: string[]; signatures: string[]; aids: string[];
 }> = {
@@ -398,7 +399,7 @@ return "退婚女配";
 }
 function makeRival(state: GameState, generation: number): Rival {
 const major = majorOf(state.realmIdx);
-const archetype = generation > 1 && major >= 5 ? "仙界仙子"
+const archetype = generation > 1 && major >= 4 ? "仙界仙子"
 : generation > 1 && major >= 2 ? "上界聖女"
 : rivalArchetypeFor(state.origin);
 const def = RIVAL_DEFS[archetype] ?? RIVAL_DEFS["退婚女配"] as typeof RIVAL_DEFS[string];
@@ -411,13 +412,52 @@ catchphrase: pick(def.catchphrases), signature: pick(def.signatures),
 realmIdx: generation > 1 ? Math.max(0, state.realmIdx - 3)
 : state.turn === 0 ? 2 : Math.max(0, state.realmIdx - 4),
 faceSlaps: 0, aidTier: 0, nextAid: def.aids[0] ?? "獨自前來",
-mood: "輕蔑", nextReturnTurn: state.turn + rand(3, 5), lastReturnTurn: 0,
-generation, lastInterval: 0, status: "active",
+mood: "輕蔑",
+// 換代新宿敵下集立刻登場（舊版等 3-5 集，玩家只聞其名不見其人）；
+// 開局宿敵第一集登場，nextReturnTurn 是之後的回歸排程
+nextReturnTurn: generation > 1 ? state.turn + 1 : state.turn + rand(3, 5), lastReturnTurn: 0,
+generation, lastInterval: 0, status: "active", boostReason: "",
 };
 }
 const rivalGap = (state: GameState) => state.rival ? state.realmIdx - state.rival.realmIdx : 0;
+// 宿敵境界下限：隨主角大境界緩升，永遠只慢約一個大境界（上一境中段），
+// 靠外援靠山撐場叫囂——不再出現主角金丹、煉氣宿敵還在叫囂的破綻。
+function rivalFloorIdx(state: GameState): number {
+const m = majorOf(state.realmIdx);
+return m >= 1 ? (m - 1) * LAYERS + 4 : 0;
+}
+function syncRivalRealm(state: GameState): number {
+const r = state.rival;
+if (!r) return 0;
+const floor = rivalFloorIdx(state);
+if (r.realmIdx >= floor) return 0;
+const raised = floor - r.realmIdx;
+r.realmIdx = floor;
+return raised;
+}
+const RIVAL_BOOST_REASONS = ["靠山灌頂傳功", "嗑下禁藥速成", "宗門秘境灌體", "老祖以精血餵養", "靠山砸下天材地寶硬堆"] as const;
+const rivalBoostReason = (state: GameState) =>
+RIVAL_BOOST_REASONS[(state.turn + (state.rival?.faceSlaps ?? 0)) % RIVAL_BOOST_REASONS.length] ?? RIVAL_BOOST_REASONS[0];
+// 舞台升級退場：舊舞台宿敵跟不上新舞台（宗門→郡城/州府→上界→仙界），
+// 主角大境界越過她舞台上限就在下次結算退場換代，新宿敵下集登場。
+function rivalStageMaxMajor(archetype: string): number {
+if (archetype === "上界聖女") return 4; // 化神為止，煉虛入上界換仙界仙子
+if (archetype === "仙界仙子") return 6; // 合體為止，大乘起換代
+return 2; // 宗門/家族舞台：金丹為止，元嬰起換上界聖女
+}
+// 混合弧線：接近（初登場）→落後追趕（同舞台速成虛浮）→絕望（舞台升級前
+// 最後登場，境界停滯、悔恨望塵莫及）→退場換代（新宿敵接近主角登場）。
+function isRivalFinalAppearance(state: GameState): boolean {
+const r = state.rival;
+if (!r || r.faceSlaps === 0) return false;
+const heroMajor = majorOf(state.realmIdx);
+const maxMajor = rivalStageMaxMajor(r.archetype);
+return heroMajor > maxMajor
+|| (heroMajor === maxMajor && state.realmIdx % LAYERS >= 6)
+|| r.faceSlaps >= 5;
+}
 function rivalMoodFor(rival: Rival, gap: number): string {
-if (gap >= 27 || rival.faceSlaps >= 7) return "仰望";
+if (gap >= 18 || rival.faceSlaps >= 6) return "仰望";
 if (rival.faceSlaps >= 5) return "悔恨";
 if (rival.faceSlaps >= 3) return "不敢置信";
 if (rival.faceSlaps >= 1) return "不甘";
@@ -437,9 +477,16 @@ const heroMajor = majorOf(state.realmIdx);
 const underestimated = heroMajor > 0
 ? `情報落後以為主角只是${REALMS[heroMajor - 1]}期，開場台詞照此低估嘲諷，交鋒後驚覺主角已是${REALMS[heroMajor]}期、情報有誤`
 : "以為主角還是任人拿捏的廢柴，交鋒後驚覺這等修為深不可測";
-return first
-? `宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。她/他${moodLine}，主角覺醒當場打臉，她/他狼狽退場「你給我等著」，望主角背影咬牙。`
-: `宿敵回歸（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}修為遠落後主角被打臉${r.faceSlaps}次，口頭禪「${r.catchphrase}」，${r.signature}。帶外援「${r.nextAid}」找回場子，${moodLine}；她/他與外援${underestimated}；外援囂張出手被一招鎮壓，她/他再被打臉，結尾一句望著主角背影望塵莫及。寫出她/他心態變化。`;
+if (first) return `宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。她/他${moodLine}，主角覺醒當場打臉，她/他狼狽退場「你給我等著」，望主角背影咬牙。`;
+if (r.faceSlaps === 0) return `新宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。初登場自恃身份修為輕蔑羞辱主角，${underestimated}；交鋒被一招鎮壓打臉，她/他狼狽退場「你給我等著」，望主角背影咬牙。`;
+if (isRivalFinalAppearance(state)) return `宿敵最後登場（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。她/他境界停滯在${majorRealmName(r.realmIdx)}再無寸進${r.boostReason ? `（靠「${r.boostReason}」速成的根基已崩壞）` : ""}，與主角差距如天塹，心知肚明不再低估。外援「${r.nextAid}」見勢不妙撇清關係，她/他悔恨交加、狠話說一半吞回去，不敢再叫囂，被主角氣勢壓得跪伏，望著主角背影黯然退場——此後不再回歸。寫出從不甘到絕望望塵莫及的心態崩塌。`;
+// 叫囂合理化：本人永遠慢主角約一個大境界，自知不敵不敢親自出手，
+// 敢放狠話全靠身後外援靠山（修為約與主角同境）撐場。
+const aidRealm = majorRealmName(Math.max(r.realmIdx, state.realmIdx - 3));
+const boostText = r.boostReason
+? `她/他靠「${r.boostReason}」速成至${majorRealmName(r.realmIdx)}，根基虛浮、戰力打折，主角一眼看穿，台詞點破這點。`
+: "";
+return `宿敵回歸（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}，永遠慢主角約一個大境界、已被打臉${r.faceSlaps}次，口頭禪「${r.catchphrase}」，${r.signature}。${boostText}她/他自知不敵不敢親自出手，只躲在外援「${r.nextAid}」（約${aidRealm}修為，是她/他敢叫囂的底氣）身後放狠話，${moodLine}；她/他與外援${underestimated}；外援囂張出手被一招鎮壓，她/他再被打臉，結尾一句望著主角背影望塵莫及。寫出她/他心態變化。`;
 }
 // ---------- 開局序章（背景故事預設文本） ----------
 // 每種出身 5 篇內建文本隨機抽，只帶入主角名，宿敵用身分稱謂。序章是系統未覺醒的
@@ -686,20 +733,30 @@ text: raw.replaceAll("{name}", name).replaceAll("{rival}", RIVAL_TITLE[origin] ?
 };
 }
 
-// 宿敵出場結算：被打臉+1、外援升級、境界停滯緩漲、排下次回歸；跟不上就退場換代
+// 宿敵出場結算：被打臉+1、外援升級、境界下限緩升、排下次回歸；跟不上就退場換代，新宿敵下集登場
 function settleRivalAppearance(state: GameState): string | null {
 const r = state.rival;
 if (!r) return null;
+// 最後登場判定須在打臉次數+1 前算，與生成時提示詞一致
+const finalAppearance = isRivalFinalAppearance(state);
 r.faceSlaps += 1;
 r.lastReturnTurn = state.turn;
 const def = RIVAL_DEFS[r.archetype];
 r.aidTier = Math.min(r.faceSlaps, (def?.aids.length ?? 6) - 1);
 r.nextAid = def?.aids[r.aidTier] ?? "更強的外援";
-// 境界停滯：每兩次回歸才漲一層，且永遠落後主角至少兩層——差距只會拉大
-if (r.faceSlaps % 2 === 0) r.realmIdx += 1;
+// 宿敵也在苦修：每次回歸進一層，下限隨主角大境界緩升；目標差距浮動
+// （落後 4-13 層隨機，差幾層到一境多），境界只升不降、上限落後主角至少兩層。
+// 跳升 3 層以上必有速成理由（靠山灌頂/嗑藥），下次回歸劇情交代根基虛浮。
+const realmBefore = r.realmIdx;
+if (!finalAppearance) r.realmIdx += 1; // 最後登場境界停滯，不再追趕
+syncRivalRealm(state);
+const targetIdx = state.realmIdx - rand(4, 13);
+if (!finalAppearance && targetIdx > r.realmIdx) r.realmIdx = targetIdx;
 if (state.realmIdx >= 3) r.realmIdx = Math.min(r.realmIdx, state.realmIdx - 2);
+r.realmIdx = Math.max(r.realmIdx, realmBefore);
+r.boostReason = r.realmIdx - realmBefore >= 3 ? rivalBoostReason(state) : "";
 r.realmIdx = Math.max(0, r.realmIdx);
-r.mood = rivalMoodFor(r, rivalGap(state));
+r.mood = finalAppearance ? "仰望" : rivalMoodFor(r, rivalGap(state));
 // 回歸節奏錯開：間隔 3-5 集隨機，但不與上次相同，避免固定週期刷臉
 const intervals = [3, 4, 5].filter((n) => n !== r.lastInterval);
 const interval = pick(intervals.length ? intervals : [3, 4, 5]);
@@ -707,13 +764,14 @@ r.lastInterval = interval;
 r.nextReturnTurn = state.turn + interval;
 const gap = rivalGap(state);
 const gapWord = gap > 0 ? `落後你 ${gap} 層` : gap < 0 ? `暫領先你 ${-gap} 層` : "與你同層";
-let note = `🤡 宿敵「${r.name}」（${r.archetype}）第 ${r.faceSlaps} 次被打臉，${realmName(r.realmIdx)}，${gapWord}，心態：${r.mood}；下次約第 ${r.nextReturnTurn} 集帶「${r.nextAid}」回來`;
-if (gap >= 27 || r.faceSlaps >= 8) {
+let note = `🤡 宿敵「${r.name}」（${r.archetype}）第 ${r.faceSlaps} 次被打臉，${realmName(r.realmIdx)}，${gapWord}，心態：${r.mood}${r.boostReason ? `（靠「${r.boostReason}」速成，根基虛浮）` : ""}；下次約第 ${r.nextReturnTurn} 集帶「${r.nextAid}」回來`;
+const stageOutgrown = majorOf(state.realmIdx) > rivalStageMaxMajor(r.archetype);
+if (gap >= 18 || r.faceSlaps >= 6 || stageOutgrown || finalAppearance) {
 // 徹底跟不上：轉為仰望者退場，換新舞台宿敵接棒刷臉
 state.pastRivals = [`${r.name}（${r.archetype}・被打臉 ${r.faceSlaps} 次・望塵莫及退場）`, ...state.pastRivals].slice(0, 6);
 const next = makeRival(state, r.generation + 1);
 state.rival = next;
-note += `。她/他徹底跟不上，望著你的背影退場；新舞台宿敵「${next.name}」（${next.archetype}）已盯上你，約第 ${next.nextReturnTurn} 集登場`;
+note += `。${stageOutgrown || finalAppearance ? "舞台已升級，她/他境界停滯、悔恨望塵莫及，跟不上新舞台" : "她/他徹底跟不上"}，望著你的背影退場；新舞台宿敵「${next.name}」（${next.archetype}）已盯上你，下集正式登場`;
 }
 return note;
 }
@@ -831,6 +889,22 @@ if (state.lastDelta) {
 state.lastDelta = { ...state.lastDelta, rewards: state.lastDelta.rewards.map((r) =>
 r.startsWith("歲月 +") ? r.replace(/現年 \d+ 歲/, `現年 ${ageCorrected} 歲`) : r) };
 }
+}
+// 舊存檔宿敵境界校正：拉到下限（只慢主角約一個大境界），
+// 不再出現金丹主角對煉氣宿敵叫囂；她也在進步，靠靠山撐場
+if (state.rival && state.status === "playing" && syncRivalRealm(state) > 0) {
+state.rival.boostReason = rivalBoostReason(state);
+notes.push(`🤡 宿敵「${state.rival.name}」靠「${state.rival.boostReason}」速成至${majorRealmName(state.rival.realmIdx)}（根基虛浮）——她/他也在進步，只是永遠慢你約一個大境界，叫囂靠的是身後外援`);
+}
+// 舊存檔新宿敵神隱校正：換代宿敵還沒登場卻被排到數集後，提前到下集，
+// 並失效不含她/他的預生成緩衝（背景會重新預生成含登場的下一集）
+if (state.rival && state.status === "playing" && state.rival.generation > 1
+&& state.rival.faceSlaps === 0 && state.rival.lastReturnTurn === 0
+&& state.rival.nextReturnTurn > state.turn + 1) {
+state.rival.nextReturnTurn = state.turn + 1;
+if (state.pregen && !state.pregen.story.includes(state.rival.name)) state.pregen = null;
+if (state.pregen2 && !state.pregen2.story.includes(state.rival.name)) state.pregen2 = null;
+notes.push(`👀 新宿敵「${state.rival.name}」（${state.rival.archetype}）已盯上你，下集正式登場，不再只聞其名`);
 }
 // 舊存檔補宿敵：依出身生成，境界已落後主角，幾集內帶外援回歸刷臉
 if (!state.rival && state.status === "playing") {
@@ -1270,7 +1344,7 @@ const best = [...state.inventory].sort((a, b) => effPower(b) - effPower(a))[0];
 const routeText = state.route === "未定" ? "未拜宗門" : `${state.route}${state.sect ? `・${state.sect}` : ""}`;
 const gateText = isMajorGate(state.realmIdx + 1) && !state.pendingTribulation
 ? "，即將跨大境界先過考驗勿直接突破" : "";
-return `${state.name}「${state.origin}」${rootName(state)}綁「${state.systemType}」，${routeText}，${majorRealmName(state.realmIdx)}${gateText}，舞台「${stageFor(state)}」對手「${enemyFor(state)}」，${state.age}歲第${state.turn}集。${state.rival ? `宿敵「${state.rival.name}」勿換人未指示別寫。` : ""}${best ? `鎮包之寶「${best.name}」。` : ""}`;
+return `${state.name}「${state.origin}」${rootName(state)}綁「${state.systemType}」，${routeText}，${majorRealmName(state.realmIdx)}${gateText}，舞台「${stageFor(state)}」對手「${enemyFor(state)}」，${state.age}歲第${state.turn}集。${state.rival ? `宿敵「${state.rival.name}」勿換人，未指示出場時最多一句傳聞提及動向勿搶戲。` : ""}${best ? `鎮包之寶「${best.name}」。` : ""}`;
 }
 
 async function aiAdvance(ctx: Ctx, state: GameState, instruction: string,
@@ -1328,8 +1402,12 @@ function fallbackTurn(state: GameState): AiTurn {
 const r = state.rival;
 const rivalDue = r && !state.pendingFortune && (state.turn === 0 || state.turn + 1 >= r.nextReturnTurn);
 const f = rivalDue && r ? {
-story: `${r.name}${r.signature}，帶著「${r.nextAid}」堵上門來，下巴抬得比天高：「${r.catchphrase}」圍觀者竊竊私語，有人已經開始看好戲。\n你抬眼，氣息轟然暴漲，外援臉色驟變，搶先出手卻被你一招鎮壓，跪倒在地動彈不得。\n「不可能……」${r.name}踉蹌後退，聲音發抖，還想放狠話，卻被你的目光逼得把話吞了回去。圍觀者倒吸一口涼氣，議論聲浪一波高過一波。\n——她/他望著你遠去的背影，望塵莫及。`,
-notice: `【系統】宿敵「${r.name}」又來送臉，打臉成功！`,
+story: r.faceSlaps === 0
+? `${r.archetype}「${r.name}」${r.signature}，居高臨下攔住你：「${r.catchphrase}」圍觀者竊竊私語，有人已經開始看好戲。\n你抬眼，氣息轟然暴漲，她/他臉色驟變，搶先出手卻被你一招鎮壓，踉蹌後退。\n「不可能……情報有誤！」${r.name}聲音發抖，狼狽退開：「你給我等著！」圍觀者倒吸一口涼氣，議論聲浪一波高過一波。\n——她/他望著你遠去的背影，咬牙切齒。`
+: isRivalFinalAppearance(state)
+? `${r.name}${r.signature}，話說一半卻停住——她/他境界停滯在${majorRealmName(r.realmIdx)}再無寸進，與你差距如天塹。\n外援「${r.nextAid}」見勢不妙，撇清關係退開。她/他悔恨交加，狠話吞回肚裡，被你的氣勢壓得跪伏在地。\n「原來……我早就追不上了。」${r.name}望著你遠去的背影，黯然退場，此後不再回歸。`
+: `${r.name}${r.signature}，躲在外援「${r.nextAid}」身後探頭叫囂：「${r.catchphrase}」圍觀者竊竊私語，有人已經開始看好戲。\n你抬眼，氣息轟然暴漲，外援臉色驟變，搶先出手卻被你一招鎮壓，跪倒在地動彈不得。\n「不可能……」${r.name}踉蹌後退，聲音發抖，還想放狠話，卻被你的目光逼得把話吞了回去。圍觀者倒吸一口涼氣，議論聲浪一波高過一波。\n——她/他望著你遠去的背影，望塵莫及。`,
+notice: `【系統】宿敵「${r.name}」${r.faceSlaps === 0 ? "登場送臉" : "又來送臉"}，打臉成功！`,
 } : FALLBACK[state.turn % FALLBACK.length]?? FALLBACK[0] as { story: string; notice: string};
 return {
 story: f.story,

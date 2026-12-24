@@ -1724,7 +1724,9 @@ function RivalCard({ state, full }: { state: GameState; full?: boolean }) {
             <span className="rounded-full bg-[rgba(224,74,58,0.18)] px-2 py-0.5 font-bold text-[#ff9a8a]">👋 被打臉 {r.faceSlaps} 次</span>
             <span className="rounded-full bg-black/35 px-2 py-0.5 text-[var(--dim)]">心態：{r.mood}</span>
             <span className="rounded-full bg-black/35 px-2 py-0.5 text-[var(--dim)]">
-              {r.faceSlaps === 0 ? `約第 ${r.nextReturnTurn} 集登場羞辱你` : `下次約第 ${r.nextReturnTurn} 集帶「${r.nextAid}」回來`}
+              {r.faceSlaps === 0
+                ? (r.nextReturnTurn <= state.turn + 1 ? "下集正式登場羞辱你" : `約第 ${r.nextReturnTurn} 集登場羞辱你`)
+                : `下次約第 ${r.nextReturnTurn} 集帶靠山「${r.nextAid}」回來`}
             </span>
             {full && r.lastReturnTurn > 0 && (
               <span className="rounded-full bg-black/35 px-2 py-0.5 text-[var(--dim)]">上次刷臉：第 {r.lastReturnTurn} 集</span>
