@@ -317,6 +317,23 @@ const s = LAYER_NAMES[idx % LAYERS]?? "一";
 return `${r}${s}層`;
 }
 const majorOf = (idx: number) => Math.min(REALMS.length - 1, Math.floor(idx / LAYERS));
+// 劇情提示詞只給大境界不給小層數（B 打底）：預生成緩衝集在突破前生成，
+// 精確層數顯示時必舊成破綻；大境界一集內不變，模糊修為描述對時差免疫。
+// 精確境界只出現在程式結算/章節標題，不經模型。
+function majorRealmName(idx: number): string {
+if (idx >= REALMS.length * LAYERS) return "飛升成仙";
+return `${REALMS[majorOf(idx)] ?? "煉氣"}期`;
+}
+// 程式端消毒（零生成成本、百分百生效）：模型若仍寫出精確層數，規則替換成
+// 大境界/模糊說法。宿敵集信息差（低估一境→驚覺真境界）只涉大境界，不受影響。
+const REALM_WORDS = "煉氣|練氣|築基|金丹|元嬰|化神|煉虛|合體|大乘|渡劫";
+function sanitizeRealmText(text: string): string {
+return text
+.replace(new RegExp(`(${REALM_WORDS})[一二三四五六七八九十\\d]+層`, "g"),
+(_m, r: string) => `${r === "練氣" ? "煉氣" : r}期`)
+.replace(/[一二三四五六七八九十\d]+層修為/g, "深厚修為")
+.replace(/第[一二三四五六七八九十\d]+層/g, "更高境界");
+}
 const stageOf = (idx: number) => STAGE_MAP[majorOf(idx)]?? "山村外門";
 const enemyOf = (idx: number) => ENEMY_TIER[majorOf(idx)]?? "同門天驕";
 function stageFor(state: GameState): string {
@@ -414,9 +431,15 @@ const moodLine = r.faceSlaps === 0 ? "輕蔑羞辱主角"
 : r.faceSlaps <= 2 ? "不甘放狠話"
 : r.faceSlaps <= 4 ? "不敢置信聲音發抖"
 : "悔恨交加";
+// A 信息差只在宿敵集用：對手情報落後，開場低估主角一個大境界，
+// 交鋒後驚覺真境界——預生成時差造成的舊境界由此變成劇情設計而非破綻。
+const heroMajor = majorOf(state.realmIdx);
+const underestimated = heroMajor > 0
+? `情報落後以為主角只是${REALMS[heroMajor - 1]}期，開場台詞照此低估嘲諷，交鋒後驚覺主角已是${REALMS[heroMajor]}期、情報有誤`
+: "以為主角還是任人拿捏的廢柴，交鋒後驚覺這等修為深不可測";
 return first
-? `宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${realmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。她/他${moodLine}，主角覺醒當場打臉，她/他狼狽退場「你給我等著」，望主角背影咬牙。`
-: `宿敵回歸（勿換人）：「${r.name}」${realmName(r.realmIdx)}落後主角${Math.max(0, rivalGap(state))}層被打臉${r.faceSlaps}次，口頭禪「${r.catchphrase}」，${r.signature}。帶外援「${r.nextAid}」找回場子，${moodLine}；外援囂張出手被一招鎮壓，她/他再被打臉，結尾一句望著主角背影望塵莫及。寫出她/他心態變化。`;
+? `宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。她/他${moodLine}，主角覺醒當場打臉，她/他狼狽退場「你給我等著」，望主角背影咬牙。`
+: `宿敵回歸（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}修為遠落後主角被打臉${r.faceSlaps}次，口頭禪「${r.catchphrase}」，${r.signature}。帶外援「${r.nextAid}」找回場子，${moodLine}；她/他與外援${underestimated}；外援囂張出手被一招鎮壓，她/他再被打臉，結尾一句望著主角背影望塵莫及。寫出她/他心態變化。`;
 }
 // ---------- 開局序章（背景故事預設文本） ----------
 // 每種出身 5 篇內建文本隨機抽，只帶入主角名，宿敵用身分稱謂。序章是系統未覺醒的
@@ -1236,7 +1259,7 @@ options: z.array(aiOptionSchema).length(3),
 type AiTurn = z.infer<typeof aiTurnSchema>;
 
 // 系統提示刻意壓短：實測長約束讓推演延遲大增（最小 prompt 1.7 秒 vs 完整約束 19-40 秒）
-const SYSTEM_PROMPT = `繁中修仙爽文，主角必贏反派吃癟。劇情200-280字小說筆法換行分段（對話獨立段）：場景細節→對手台詞「」嘲諷出招→主角應對→交鋒至少三回合（震驚加碼→再加碼→反殺）→圍觀反應與對手心態變化→「——」鉤子結尾。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列新得到的道具、禁止寫「新抽到的某物登場立功」，篇幅給對手來回；體現時間跨度，連破勿寫第幾層，跨大境界勿直接突破。
+const SYSTEM_PROMPT = `繁中修仙爽文，主角必贏反派吃癟。劇情200-280字小說筆法換行分段（對話獨立段）：場景細節→對手台詞「」嘲諷出招→主角應對→交鋒至少三回合（震驚加碼→再加碼→反殺）→圍觀反應與對手心態變化→「——」鉤子結尾。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列新得到的道具、禁止寫「新抽到的某物登場立功」，篇幅給對手來回；體現時間跨度，境界只寫大境界（築基期）或模糊修為（這等修為、氣息深不可測），禁止寫任何精確層數，跨大境界勿直接突破。
 systemNotice【】20字內。options依結尾鉤子生成下集三個具體選項：label是具體行動（例：當眾打臉奪傳承、夜探秘境搶先機），勿用莽/穩/騷字眼、勿寫泛稱；三者依序偏正面硬剛/悶聲佈局/反套路，殊途同歸回同一主線；每項附thrill爽點與rewardHint獎勵，各異。`;
 
 // 注入量固定上限且刻意極簡（測速：注入越長推演越慢）：
@@ -1246,25 +1269,32 @@ function stateBrief(state: GameState): string {
 const best = [...state.inventory].sort((a, b) => effPower(b) - effPower(a))[0];
 const routeText = state.route === "未定" ? "未拜宗門" : `${state.route}${state.sect ? `・${state.sect}` : ""}`;
 const gateText = isMajorGate(state.realmIdx + 1) && !state.pendingTribulation
-? "，下一層跨大境界先過考驗勿直接突破" : "";
-return `${state.name}「${state.origin}」${rootName(state)}綁「${state.systemType}」，${routeText}，${realmName(state.realmIdx)}${gateText}，舞台「${stageFor(state)}」對手「${enemyFor(state)}」，${state.age}歲第${state.turn}集。${state.rival ? `宿敵「${state.rival.name}」勿換人未指示別寫。` : ""}${best ? `鎮包之寶「${best.name}」。` : ""}`;
+? "，即將跨大境界先過考驗勿直接突破" : "";
+return `${state.name}「${state.origin}」${rootName(state)}綁「${state.systemType}」，${routeText}，${majorRealmName(state.realmIdx)}${gateText}，舞台「${stageFor(state)}」對手「${enemyFor(state)}」，${state.age}歲第${state.turn}集。${state.rival ? `宿敵「${state.rival.name}」勿換人未指示別寫。` : ""}${best ? `鎮包之寶「${best.name}」。` : ""}`;
 }
 
 async function aiAdvance(ctx: Ctx, state: GameState, instruction: string,
 override?: { brief: string; prevStory: string }): Promise<{ turn: AiTurn; elapsedMs: number; usedFallback: boolean }> {
 const t0 = Date.now();
-const prompt = `${override?.brief ?? stateBrief(state)}\n上集結尾：${(override?.prevStory ?? state.story ?? "尚未開始").slice(-50)}\n${instruction}`;
+// 上集結尾先消毒再餵：舊集殘留的精確層數不進新集提示詞，避免模型沿用舊境界
+const prompt = `${override?.brief ?? stateBrief(state)}\n上集結尾：${sanitizeRealmText((override?.prevStory ?? state.story ?? "尚未開始").slice(-50))}\n${instruction}`;
+const clean = (turn: AiTurn): AiTurn => ({
+...turn,
+story: sanitizeRealmText(turn.story),
+systemNotice: sanitizeRealmText(turn.systemNotice),
+options: turn.options.map((o) => ({ ...o, label: sanitizeRealmText(o.label) })),
+});
 try {
 const turn = await ctx.inference.complete(prompt,
 { schema: aiTurnSchema, system: SYSTEM_PROMPT, timeout_secs: 35 });
-return { turn, elapsedMs: Date.now() - t0, usedFallback: false };
+return { turn: clean(turn), elapsedMs: Date.now() - t0, usedFallback: false };
 } catch {
 // 推演秒失敗（非逾時）多半是瞬時錯誤：快速重試一次，仍失敗才用備用劇情
 if (Date.now() - t0 < 3000) {
 try {
 const turn = await ctx.inference.complete(prompt,
 { schema: aiTurnSchema, system: SYSTEM_PROMPT, timeout_secs: 35 });
-return { turn, elapsedMs: Date.now() - t0, usedFallback: false };
+return { turn: clean(turn), elapsedMs: Date.now() - t0, usedFallback: false };
 } catch { /* fall through */ }
 }
 return { turn: fallbackTurn(state), elapsedMs: Date.now() - t0, usedFallback: true };
@@ -1430,7 +1460,8 @@ if (faceSlap) bumpTasks(state, "faceSlap", 1);
 bumpTasks(state, "reputation", repDelta);
 const taskNotices = settleTasks(state);
 
-state.story = turn.story;
+// 緩衝集可能是舊版生成（含精確層數），顯示前再消毒一次；新集已消毒、冪等
+state.story = sanitizeRealmText(turn.story);
 state.systemNotice = tribulationTriggered && state.pendingTribulation
 ? tribulationTriggered === "築基試煉"
 ? `【築基試煉將至】${state.pendingTribulation.dangerLabel}——過三關即築基至${state.pendingTribulation.targetRealm}！天道築基獎勵更高，怎麼築都成功。${turn.systemNotice}`
@@ -1903,7 +1934,7 @@ const timeText = `本集跨度約${formatSpan(plannedDays)}，敘事點明歲月
 // 渡劫結果注入下一集：開頭承接渡劫餘威，注入一次即標記
 let tribulationText = "";
 if (state.lastTribulation && !state.lastTribulation.injected) {
-tribulationText = `開頭承接渡劫餘威（${state.lastTribulation.targetRealm}威壓全場、仇家膽寒），再接選擇。`;
+tribulationText = `開頭承接渡劫餘威（${majorRealmName(state.realmIdx)}威壓全場、仇家膽寒），再接選擇。`;
 state.lastTribulation.injected = true;
 }
 const rivalText = rivalDue ? rivalInstruction(state, false) : "";
@@ -2021,7 +2052,7 @@ const fortuneDue = !state.pendingFortune && state.route !== "未定" && state.tu
 const rivalDue = Boolean(state.rival && state.turn + 1 >= state.rival.nextReturnTurn) && !state.pendingFortune;
 const rivalText = rivalDue ? rivalInstruction(state, false) : "";
 const tribulationText = state.lastTribulation && !state.lastTribulation.injected
-? `開頭承接渡劫餘威（${state.lastTribulation.targetRealm}威壓全場），再接選擇。` : "";
+? `開頭承接渡劫餘威（${majorRealmName(state.realmIdx)}威壓全場），再接選擇。` : "";
 let routeInstruction = "";
 if (state.pendingFortune) {
 // 選宗門也不分叉：單一主線寫「做出抉擇、靠山立起來」，選哪邊由結算＋前端風格句交代
