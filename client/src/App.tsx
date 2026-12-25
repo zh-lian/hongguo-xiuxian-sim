@@ -70,7 +70,6 @@ const RARITY_STYLE: Record<string, { text: string; border: string; bg: string }>
   "仙品": { text: "#c084fc", border: "rgba(192,132,252,0.65)", bg: "rgba(192,132,252,0.1)" },
   "神品": { text: "#ffd75e", border: "rgba(255,200,60,0.9)", bg: "rgba(255,190,40,0.13)" },
 };
-const STYLE_STYLE: Record<string, string> = { "莽": "#e04a3a", "穩": "#3fd8c7", "騷": "#e8b64c" };
 
 // 獎池品級門檻（與 server POOL_WEIGHTS_BY_MAJOR 同步）：上限隨大境界解鎖，修為與章節俱進
 const POOL_RARITIES = ["凡品", "靈品", "寶品", "仙品", "神品"] as const;
@@ -1779,8 +1778,8 @@ function RebirthPreview({ state, mode, origin, systemType }: {
     `🎟 現有抽卡券 ${state.tickets} 張不保留（換成上方獎勵）`,
     `🔥 永久戰力加成 +${state.powerBonusPct}%、氣運/聲望/魔威重置`,
     mode === "original"
-      ? "📜 任務/因果/大事件/劇情紀錄重置；宿敵同一人，重新結怨"
-      : "📜 任務/因果/宿敵/大事件/劇情紀錄重置，新的一世重新結緣",
+      ? "📜 任務/大事件/劇情紀錄重置；宿敵同一人，重新結怨"
+      : "📜 任務/宿敵/大事件/劇情紀錄重置，新的一世重新結緣",
   ];
   return (
     <div className="grid gap-3 text-left" aria-label="重生繼承預覽">
@@ -2425,6 +2424,8 @@ const WAIT_TIPS = [
   "【系統】築基不扛雷（築基丹/三關試煉，天道築基獎勵更高）；金丹起雷劫，元嬰起雷劫＋心魔雙考，怎麼渡都贏。",
   "【系統】任務完成自動結算領獎，不用手動領；打臉任務獎勵最肥。",
   "【系統】騷操作必掉機緣，腦洞也是戰力。",
+  "【系統】選項不標莽/穩/騷、順序每集打亂，憑內容選——你的選擇會悄悄改變之後劇情的瘋狂程度：常選騷操作，世界越來越離譜；選穩佈局，場面降溫克制。",
+  "【系統】拍賣與賭石錨定大事件：每週期各一場輪流，一場在週期中段、一場在大事件前一集戰前補給——決戰前先補給，別把靈石抽光。",
   "【系統】法寶功法靈寵有耐久與等級：重複抽到不堆疊，直接升等補耐久；耐久歸零只是損壞待修、永不消失（+10 滿級也一樣），背包花靈石修回滿、費用隨品級。靈根抽到自動融合。",
   "【系統】戰力看品級：基礎戰力每高一品 x4，成長遞減封頂 +10——寶品滿級 217，仙品 +0 就 320，神品 +0 高達 1280，低品級疊再多也壓不過高品級。",
   "【系統】時間會流逝：打臉數日、閉關秘境數月、渡劫數年，境界越高單集跨度越長，不會化神還十六歲。",
@@ -2432,7 +2433,7 @@ const WAIT_TIPS = [
   "【系統】聲望高了，宗門團寵與拍賣撿漏都會找上門。",
   "【系統】神器靈寵有進化路線：寶品以上法寶/功法/靈寵與被動寶物各有三段形態（如祖龍幼崽吃神獸精血→真龍→祖龍），材料只由大事件決戰掉落，背包/寶物牆點進化，下一集劇情點名新形態。",
   "【系統】戰力隨境界指數膨脹：煉氣百級，渡劫京級，後期戰天戰地戰空氣。",
-  "【系統】煉氣期一集可連破 1-3 層；築基後一階一階穩步升，每集只升一層——拍賣奪寶、賭石大漲、渡劫抵擋九十分以上、因果造化、宿敵大打臉頓悟等機緣降臨時，才能連破跳階。跨大境界過考驗，雷越劈越兇（青雷→紫雷→金雷→滅世黑雷），但一定突破。",
+  "【系統】煉氣期一集可連破 1-3 層；築基後一階一階穩步升，每集只升一層——拍賣奪寶、賭石大漲、渡劫抵擋九十分以上、宿敵大打臉頓悟等機緣降臨時，才能連破跳階。跨大境界過考驗，雷越劈越兇（青雷→紫雷→金雷→滅世黑雷），但一定突破。",
 ];
 
 function WaitingOverlay(props: {
@@ -2445,7 +2446,7 @@ function WaitingOverlay(props: {
     return () => window.clearInterval(timer);
   }, []);
   const sec = elapsed / 1000;
-  const stage = sec < 3 ? "推演因果" : sec < 7 ? "結算機緣" : sec < 12 ? "生成選項" : "天機較慢，系統加急中";
+  const stage = sec < 3 ? "推演天機" : sec < 7 ? "結算機緣" : sec < 12 ? "生成選項" : "天機較慢，系統加急中";
   const pct = Math.min(95, 100 * (1 - Math.exp(-sec / 6)));
   // 平台推演不提供逐字串流，字數以近集位數推估（目標劇情 200-280 字）
   const history = props.state?.genHistoryMs ?? [];
@@ -2477,7 +2478,7 @@ function WaitingOverlay(props: {
       <p className="font-display mt-5 text-xl font-black tracking-[0.25em] text-[var(--accent)]">{stage}…</p>
       {props.pendingChoice && (
         <p className="mt-2 max-w-sm text-center text-sm text-[var(--text)]">
-          你選了「<span className="font-bold text-[#ffd75e]">{props.pendingChoice}</span>」，因果正在結算
+          你選了「<span className="font-bold text-[#ffd75e]">{props.pendingChoice}</span>」，天機正在結算
         </p>
       )}
       <div className="mt-5 w-full max-w-sm" aria-hidden>
@@ -2495,7 +2496,7 @@ function WaitingOverlay(props: {
         {tip}
       </p>
       <div className="mt-3 flex gap-1.5" aria-hidden>
-        {["推演因果", "結算機緣", "生成選項"].map((label, i) => (
+        {["推演天機", "結算機緣", "生成選項"].map((label, i) => (
           <span key={label} className={`rounded-full px-2.5 py-1 text-[11px] ${
             (sec < 3 ? 0 : sec < 7 ? 1 : 2) === i
               ? "bg-[rgba(232,182,76,0.2)] font-bold text-[#ffd75e]"
@@ -3249,27 +3250,23 @@ function StoryTab(props: { state: GameState; choosing: boolean; lastElapsed: num
             ? "考驗將至，選定去向迎劫破境；選定後先進戰前準備（可跳過）"
             : "選定後先進戰前準備：抽獎、逛商城、用道具當附加條件（可跳過）"}
       </p>
-      {/* 選項卡統一排版：等高、標題固定字級行高、爽點/獎勵各佔一行、
-          因果提示沉底對齊——壓制選項文案長短不一也不擠版（2026-12-25） */}
+      {/* 選項卡：隱去莽/穩/騷標籤與邊框色、順序由伺服器打亂，憑內容選；
+          等高排版，爽點/獎勵各佔一行（2026-12-25 離譜值改版） */}
       <div className="mt-3 grid gap-2.5">
         {state.options.map((opt, i) => (
           <button
             key={`${state.turn}-${i}`} type="button" disabled={props.choosing}
             onClick={() => props.onChoose(i)}
-            aria-label={`選項${i + 1}（${opt.style}）：${opt.label}`}
-            className={`flex min-h-[7.75rem] flex-col rounded-2xl border bg-[var(--surface)] p-4 text-left transition-colors active:bg-[var(--surface2)] disabled:opacity-50 ${btChoice ? "god-glow" : ""}`}
-            style={{ borderColor: btChoice ? "rgba(255,200,60,0.85)" : `${STYLE_STYLE[opt.style] ?? "#888"}66` }}
+            aria-label={`選項${i + 1}：${opt.label}`}
+            className={`flex min-h-[6.75rem] flex-col rounded-2xl border bg-[var(--surface)] p-4 text-left transition-colors active:bg-[var(--surface2)] disabled:opacity-50 ${btChoice ? "god-glow" : ""}`}
+            style={{ borderColor: btChoice ? "rgba(255,200,60,0.85)" : "rgba(232,182,76,0.35)" }}
           >
-            <span className="flex items-start gap-2">
-              <span className="font-display mt-0.5 shrink-0 rounded-md px-2 py-0.5 text-sm font-black leading-5 text-black"
-                style={{ backgroundColor: STYLE_STYLE[opt.style] ?? "#888" }}>{opt.style}</span>
+            <span className="flex items-start gap-2.5">
+              <span className="font-display mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[rgba(232,182,76,0.55)] text-xs font-black leading-none text-[var(--accent)]">{i + 1}</span>
               <span className="font-display min-w-0 flex-1 text-base font-bold leading-6">{opt.label}</span>
             </span>
             <span className="mt-2 block text-xs leading-5 text-[var(--dim)]">🔥 爽點：{opt.risk}</span>
             <span className="block text-xs leading-5 text-[var(--dim)]">🎁 {opt.rewardHint}</span>
-            {opt.karmaHint ? (
-              <span className="mt-auto block pt-1.5 text-[11px] leading-4 text-[var(--jade)]">{opt.karmaHint}</span>
-            ) : null}
           </button>
         ))}
       </div>
@@ -3340,7 +3337,7 @@ function PrepScreen(props: {
         <p className="font-display text-xl font-black text-[var(--accent)]">⚔️ 戰前準備</p>
         {props.option && (
           <p className="mt-1.5 text-sm">
-            本集爽法：<span className="font-bold text-[#ffd75e]">【{props.option.style}】{props.option.label}</span>
+            你選了：<span className="font-bold text-[#ffd75e]">{props.option.label}</span>
             <span className="text-[var(--dim)]">（🔥 {props.option.risk}）</span>
           </p>
         )}
@@ -4183,20 +4180,20 @@ function dueStoryEvent(state: GameState, deferred: Record<StoryEventKind, number
 }
 function storyEventPreview(state: GameState, deferred: Record<StoryEventKind, number>): string | null {
   if (state.breakthroughArc) {
-    return `⚡ 突破關卡中：拍賣/賭石/連戰順延至新境界立威（第 ${state.breakthroughArc.standTurn} 集）後，專心破境`;
+    return `⚡ 突破關卡中：拍賣/賭石不插入突破弧，錨定集在大事件前一集戰前補給，專心破境`;
   }
   if (arcBlocksStoryEvent(state) && state.eventArc) {
     const finale = state.eventArc.startTurn + state.eventArc.totalStages - 1;
     const dueSoon = (state.protoAuction && state.protoAuction.eventTurn <= finale + 4)
       || (state.nextStoneTurn > 0 && state.nextStoneTurn <= finale + 2);
-    if (dueSoon) return `⚔️ 連戰中：拍賣/賭石順延至決戰（第 ${finale} 集）後錯開，專心連戰`;
+    if (dueSoon) return `⚔️ 連戰中：錯過的拍賣/賭石決戰後補玩不消失，下一場錨定下次大事件前一集，專心連戰`;
     return null;
   }
   const kind = dueStoryEvent(state, deferred);
   if (kind === "auction" && state.protoAuction)
-    return `🔨 本次推進將進拍賣會：壓軸${state.protoAuction.rarity}「${state.protoAuction.itemName}」約需 💎 ${state.protoAuction.threshold.toLocaleString("zh-TW")}（你有 💎 ${state.spiritStones.toLocaleString("zh-TW")}）`;
+    return `🔨 本次推進將進拍賣會${state.eventArc && state.protoAuction.eventTurn === state.eventArc.startTurn - 1 ? "（大事件前一集・戰前補給）" : ""}：壓軸${state.protoAuction.rarity}「${state.protoAuction.itemName}」約需 💎 ${state.protoAuction.threshold.toLocaleString("zh-TW")}（你有 💎 ${state.spiritStones.toLocaleString("zh-TW")}）`;
   if (kind === "stone")
-    return `🪨 本次推進將路過坊市賭石攤：原石 💎 ${(200 * (1 + majorOf(state.realmIdx))).toLocaleString("zh-TW")} 起（你有 💎 ${state.spiritStones.toLocaleString("zh-TW")}）`;
+    return `🪨 本次推進將路過坊市賭石攤${state.eventArc && state.nextStoneTurn === state.eventArc.startTurn - 1 ? "（大事件前一集・戰前補給）" : ""}：原石 💎 ${(200 * (1 + majorOf(state.realmIdx))).toLocaleString("zh-TW")} 起（你有 💎 ${state.spiritStones.toLocaleString("zh-TW")}）`;
   return null;
 }
 const AUCTION_CROWD = [

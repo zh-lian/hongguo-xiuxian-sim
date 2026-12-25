@@ -1,6 +1,7 @@
 // 修仙系統模擬器（收斂式單預生成）：存檔、AI 劇情推進、抽卡、任務、背包。
 // 與原版玩法一致，唯一架構差異：本集顯示時背景只預生成下一集單一主線（1 倍 token），
-// 莽/穩/騷不分叉劇情，只決定獎勵結算與前端模板插入的開頭風格句。
+// 莽/穩/騷不分叉劇情，只決定獎勵結算與前端模板插入的開頭風格句；
+// 選項隱去風格標籤並由伺服器打亂順序，選擇累積隱藏離譜值調生成瘋狂度（因果系統休眠）。
 // 數值結算全在伺服器夾限，AI 只負責劇情與提出變化量，避免失控。
 
 import { defineAction, z, type ActionsModule, type Ctx} from "@hatch/space-sdk";
@@ -13,7 +14,7 @@ export const REALMS = ["煉氣", "築基", "金丹", "元嬰", "化神", "煉虛
 // 每大境界九層；渡劫九層後飛升仙界篇（真仙→…→天道），天道之後以重天無限疊，永不完結
 export const LAYERS = 9;
 // 境界節奏（用戶定案 2026-12-25）：煉氣期小突破一集 1-3 層；築基後一階一階
-// 穩步升，每集只升 1 層，唯機緣事件（拍賣奪寶/賭石大漲/渡劫完美/因果造化）
+// 穩步升，每集只升 1 層，唯機緣事件（拍賣奪寶/賭石大漲/渡劫完美/宿敵頓悟）
 // 才放行連破跳階 2-3 層——跳三階太快，機緣才配跳階。
 // 每小層門檻 240，每集修為增量 270~720（封頂 720 保證最多連破 3 小層）。
 // 跨大境界不直接突破，先觸發雷劫考驗：描述越來越兇險，但一定會突破。
@@ -195,7 +196,7 @@ id: z.string(), title: z.string(), rewardTickets: z.number(), rewardStones: z.nu
 });
 const optionSchema = z.object({
 label: z.string(), style: z.string(), risk: z.string(), rewardHint: z.string(),
-karmaHint: z.string().default(""), // 因果預告小字（程式判定，零生成）：長期傾向＋可能埋下的具體因果
+karmaHint: z.string().default(""), // 休眠欄位（因果系統退場保留存檔相容，恆為空、不顯示）
 });
 // AI 每集依劇情鉤子生成的具體選項（名稱/爽點/獎勵各異，風格標籤由伺服器依序賦予）
 // 上限刻意放寬：驗證失敗會讓推演整段重跑（35 秒變 70 秒的元兇），
@@ -407,8 +408,8 @@ rep: z.number().default(0), episodes: z.number().default(0),
 identityTitle: z.string().default(""),
 identityPrevTitle: z.string().default(""),
 identityChangedTurn: z.number().default(0),
-// 因果標籤系統：傾向值長期累積（善緣/仇家/威名/機緣/狠辣五軸壓縮，不逐事記帳）
-// ＋具體事件標籤（5 集內必觸發因果事件或交代失效）。全程式判定，零額外生成。
+// 因果標籤系統（休眠保留）：傾向值五軸＋具體事件標籤欄位不刪，
+// 2026-12-25 起不記帳不觸發，長期累積角色由離譜值取代（見下）。
 karma: z.object({
 benevolence: z.number().default(0), enmity: z.number().default(0),
 fame: z.number().default(0), fortune: z.number().default(0), ruthless: z.number().default(0),
@@ -419,10 +420,25 @@ createdTurn: z.number(), dueTurn: z.number(),
 status: z.enum(["pending", "triggered", "expired"]).default("pending"),
 resolvedTurn: z.number().default(0),
 })).default([]),
+// 離譜值（2026-12-25 用戶定案，取代因果）：隱藏累積值 0-95、初始 30，
+// 選項結算時先衰減 15% 再加（莽+8/騷+22/穩-12），生成時依檔位塞一句
+// 瘋狂度指令（克制<20/常態20-39/微瘋40-64/離譜65-84/癲狂85+，癲狂加
+// 因果承接約束防失控）。不顯示在畫面；日常維持常態到微瘋，連選騷才衝癲狂。
+absurdity: z.number().default(30),
+absurdityMigrated: z.boolean().default(false), // 舊存檔遷移（清因果緩衝/打亂選項/錨定排程）只跑一次
+// 機緣錨定排程：每大事件週期保證 2 集機緣——一集週期中段、一集大事件
+// 前一集（戰前補給），拍賣/賭石嚴格輪流不靠隨機。cycleId 綁大事件弧 id，
+// 當前輪次不回滾（連戰已開打不補錨定），下週期生效；突破弧期間不插入。
+opportunityCycleId: z.string().default(""),
+opportunityNextKind: z.string().default("stone"), // 下一個待指派機緣種類（stone/auction 輪流）
+opportunityMidKind: z.string().default(""), opportunityAnchorKind: z.string().default(""),
+opportunityMidTurn: z.number().default(0), opportunityAnchorTurn: z.number().default(0),
+opportunityMidPlayed: z.boolean().default(false), opportunityAnchorPlayed: z.boolean().default(false),
 // 大事件弧（跨 2-3 集連戰）：伺服器狀態機排程，startTurn 起連續 totalStages 集
 // 為同一大事件（場景固定、對手逐集升級、獎勵梯度遞增、決戰大獎＋跳階蓄勢）。
 // 排程在開局/決戰結算/舊存檔遷移時定案，預生成依集數純函數判定階段，不分叉、命中率不降。
 eventArc: z.object({
+id: z.string().default(""), // 弧身分（機緣錨定週期綁定用，舊存檔載入補上）
 kind: z.string(), title: z.string(), scene: z.string(),
 foes: z.array(z.string()), favoredSchool: z.string(),
 startTurn: z.number(), totalStages: z.number(),
@@ -468,6 +484,16 @@ const rand = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - l
 const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)]?? arr[0] as T;
 let uidCounter = 0;
 const uid = () => `${Date.now().toString(36)}-${(uidCounter++).toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+// 選項顯示順序伺服器打亂（隱標籤配套）：風格映射留在選項物件內部結算，
+// 玩家憑內容選，不再固定莽/穩/騷排位。突破方式選項不打亂（index 即方式）。
+function shuffled<T>(arr: T[]): T[] {
+const out = [...arr];
+for (let i = out.length - 1; i > 0; i--) {
+const j = Math.floor(Math.random() * (i + 1));
+const tmp = out[i] as T; out[i] = out[j] as T; out[j] = tmp;
+}
+return out;
+}
 
 // 大境界名（無上限）：天道之後天道二重天、三重天…無限疊
 function realmMajorName(major: number): string {
@@ -564,7 +590,8 @@ const pool = [
 state.route === "魔修" ? "魔修路線招來的正派仇視"
 : state.route === "散修" ? "散修無靠山的處境"
 : state.sect ? `${state.sect}內部的派系排擠` : "尚未拜入宗門的尷尬",
-`近期戰績（已當眾打臉${state.faceSlaps}次、${state.route === "魔修" ? `魔威${state.demonMight}` : `聲望${state.reputation}`}）`,
+state.faceSlaps >= 10 ? "屢屢當眾打臉、仇家排隊上門的戰績"
+: state.faceSlaps >= 3 ? "近期幾次當眾打臉立威的戰績" : "初露鋒芒的戰績",
 state.rival ? `與宿敵「${state.rival.name}」的舊怨` : "江湖上樹立的仇家",
 `在「${stageFor(state)}」的勢力地位`,
 best ? `鎮包之寶「${best.name}」引來的覬覦` : "身懷機緣引來的覬覦",
@@ -624,6 +651,22 @@ pickBy(RIVAL_BREAKDOWN_REACTIONS, faceSlaps);
 const BANNED_LINE_REPLACEMENTS = ["這威壓……遠超傳聞", "傳聞根本沒說你強到這地步", "你藏得好深", "這底牌……聞所未聞"] as const;
 function sanitizeBannedLines(text: string, turn: number): string {
 return text.replaceAll("情報有誤", pickBy(BANNED_LINE_REPLACEMENTS, turn));
+}
+// 內部數值消毒（2026-12-25 用戶定案）：劇情台詞不洩漏打臉次數、聲望/魔威、
+// 戰力、氣運、集數、離譜值、因果傾向等內部數值——提示詞 brief 只給定性
+// 描述（見 mockeryMaterial/rivalInstruction），顯示前再攔截一層規則替換，
+// 涵蓋模型自創數字與舊緩衝集。靈石成交價等敘事金額不在攔截範圍。
+function sanitizeInternalNumbers(text: string): string {
+return text
+.replace(/被打臉\s*\d+\s*次/g, "屢被打臉")
+.replace(/打臉\s*\d+\s*次/g, "屢屢打臉")
+.replace(/(聲望|名望)\s*[:：]?\s*\d+/g, "聲名遠播")
+.replace(/魔威\s*[:：]?\s*\d+/g, "魔威滔天")
+.replace(/戰力\s*[:：]?\s*[\d,]+/g, "戰力驚人")
+.replace(/氣運\s*[:：]?\s*\d+/g, "氣運加身")
+.replace(/離譜值\s*[:：]?\s*\d*/g, "氣勢")
+.replace(/因果(傾向|標籤|值)\s*[:：]?\s*\d*/g, "因果")
+.replace(/第\s*\d+\s*集/g, "這一集");
 }
 function identityBrief(state: GameState, targetTurn: number): string {
 syncIdentity(state);
@@ -781,7 +824,7 @@ if (!first && arcPlanForRival) {
 const campFinal = isRivalFinalAppearance(state);
 return campFinal
 ? `宿敵融入敵方陣營（勿換人、不另開戰場）：「${r.name}」${majorRealmName(r.realmIdx)}混在「${arcPlanForRival.arc.title}」敵方陣營中，口頭禪「${r.catchphrase}」，${r.signature}。她/他境界停滯、與主角差距如天塹，陣營眾人見勢不妙撇清關係，她/他悔恨交加被主角氣勢壓得跪伏，望背影黯然退場——此後不再回歸。篇幅一段即可，不搶連戰主線。${memoryLine}`
-: `宿敵融入敵方陣營（勿換人、不另開戰場）：${r.archetype}「${r.name}」${majorRealmName(r.realmIdx)}混在「${arcPlanForRival.arc.title}」敵方陣營中，躲在外援「${r.nextAid}」身後放狠話助陣，口頭禪「${r.catchphrase}」，${r.signature}，已被打臉${r.faceSlaps}次。她/他明知主角境界、靠陣營撐場；交鋒波及之下她/他與外援一起被當眾打臉，${breakdown}，望主角背影咬牙。篇幅一段即可，不搶連戰主線、勿寫成獨立宿敵集。${memoryLine}`;
+: `宿敵融入敵方陣營（勿換人、不另開戰場）：${r.archetype}「${r.name}」${majorRealmName(r.realmIdx)}混在「${arcPlanForRival.arc.title}」敵方陣營中，躲在外援「${r.nextAid}」身後放狠話助陣，口頭禪「${r.catchphrase}」，${r.signature}，屢被打臉仍不死心。她/他明知主角境界、靠陣營撐場；交鋒波及之下她/他與外援一起被當眾打臉，${breakdown}，望主角背影咬牙。篇幅一段即可，不搶連戰主線、勿寫成獨立宿敵集。${memoryLine}`;
 }
 if (first) return `宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。她/他${moodLine}，主角覺醒當場打臉，她/他狼狽退場「你給我等著」，望主角背影咬牙。${memoryLine}`;
 if (r.faceSlaps === 0) return `新宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。初登場明知主角境界、自恃身份底蘊輕蔑羞辱主角；交鋒被一招鎮壓打臉，${breakdown}，她/他狼狽退場「你給我等著」，望主角背影咬牙。${memoryLine}`;
@@ -797,7 +840,7 @@ const identityLine = targetTurn > 3 && identityLagActive(state, targetTurn)
 const boostText = r.boostReason
 ? `她/他靠「${r.boostReason}」速成至${majorRealmName(r.realmIdx)}，根基虛浮、戰力打折，主角一眼看穿，台詞點破這點。`
 : "";
-return `宿敵回歸（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}，永遠慢主角約一個大境界、已被打臉${r.faceSlaps}次，口頭禪「${r.catchphrase}」，${r.signature}。${identityLine}${boostText}她/他明知主角已是${majorRealmName(state.realmIdx)}、自知不敵不敢親自出手，只躲在外援「${r.nextAid}」（約${aidRealm}修為，是她/他敢叫囂的底氣）身後放狠話，${moodLine}；外援囂張出手被一招鎮壓，她/他再被打臉，${breakdown}，結尾一句望著主角背影望塵莫及。寫出她/他心態變化。${memoryLine}`;
+return `宿敵回歸（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}，永遠慢主角約一個大境界、屢被打臉仍不死心，口頭禪「${r.catchphrase}」，${r.signature}。${identityLine}${boostText}她/他明知主角已是${majorRealmName(state.realmIdx)}、自知不敵不敢親自出手，只躲在外援「${r.nextAid}」（約${aidRealm}修為，是她/他敢叫囂的底氣）身後放狠話，${moodLine}；外援囂張出手被一招鎮壓，她/他再被打臉，${breakdown}，結尾一句望著主角背影望塵莫及。寫出她/他心態變化。${memoryLine}`;
 }
 // ---------- 開局序章（背景故事預設文本） ----------
 // 每種出身 5 篇內建文本隨機抽，只帶入主角名，宿敵用身分稱謂。序章是系統未覺醒的
@@ -1458,7 +1501,7 @@ passiveLabel: z.string(), strength: z.number(),
 isNew: z.boolean(), collected: z.number(), total: z.number(),
 }).nullable();
 
-function makeAuction(state: GameState, fromTurn: number) {
+function makeAuction(state: GameState, fromTurn: number, eventTurn?: number) {
 const major = majorOf(state.realmIdx);
 const owned = new Set(state.protoCollection.map((e) => e.name));
 const pool = AUCTION_EXCLUSIVE.filter((i) => (major >= 4 ? i.rarity !== "寶品" : i.rarity !== "神品") && !owned.has(i.name));
@@ -1468,7 +1511,8 @@ const item = pick(pool.length ? pool : AUCTION_EXCLUSIVE);
 const incomePerEpisode = 1800 * (1 + major);
 const threshold = Math.round(incomePerEpisode * (1.8 + Math.random() * 0.8) / 10) * 10;
 return {
-eventTurn: fromTurn + rand(6, 8), // 密度預算：拍賣約每 6-8 集（舊版 5-7 太密）
+// 錨定排程定案集數（機緣中段/大事件前一集）；未指定時舊間隔僅作遷移兜底
+eventTurn: eventTurn ?? fromTurn + rand(6, 8),
 threshold,
 itemName: item.name, itemType: item.type as string, rarity: item.rarity as string, desc: item.desc,
 };
@@ -1521,10 +1565,8 @@ if (rawSave.pregen && typeof rawSave.pregen === "object" && !("story" in (rawSav
 const parsed = stateSchema.safeParse(rawSave);
 if (!parsed.success) return null;
 const state = parsed.data;
-// 因果預告補算：舊存檔選項沒有 karmaHint，載入時程式判定補上（零生成）
-for (const opt of state.options) {
-if (!opt.karmaHint) opt.karmaHint = karmaHintFor(opt.label, opt.risk, opt.style);
-}
+// 因果休眠：選項不再帶因果預告小字，舊存檔殘留一律清掉（隱標籤配套）
+for (const opt of state.options) opt.karmaHint = "";
 // 舊存檔遷移：四階（初期/中期/後期/圓滿）→ 九層，境界不倒退
 if (state.layerVersion < 2) {
 const major = Math.floor(state.realmIdx / 4);
@@ -1644,15 +1686,8 @@ notes.push(`🤡 宿敵「${state.rival.name}」已盯上你`);
 if (state.protoAuction && !AUCTION_EXCLUSIVE.some((i) => i.name === state.protoAuction?.itemName)) {
 state.protoAuction = null; // 舊原型壓軸非專屬寶物，重新排程
 }
-if (!state.protoAuction && state.status === "playing") {
-state.protoAuction = makeAuction(state, state.turn);
-notes.push(`🔨 機緣預告：第 ${state.protoAuction.eventTurn} 集拍賣會壓軸「${state.protoAuction.itemName}」（${state.protoAuction.rarity}），約需 💎 ${state.protoAuction.threshold}——先存錢，推進到該集自動進場競拍`);
-}
-// 機緣改劇情觸發遷移：舊存檔補坊市集排程（兩集後），拍賣/賭石不再手動進場
-if (state.nextStoneTurn === 0 && state.status === "playing") {
-state.nextStoneTurn = state.turn + 2;
-notes.push("🪨 拍賣與坊市會在劇情推進時自動找上門，機緣頁可看預告與存錢進度");
-}
+// 拍賣/賭石排程由機緣錨定排程器統一指派（normalizeEventSchedule）：
+// protoAuction=null / nextStoneTurn=0 表示該種類下一場待指派，不在此隨機補排。
 // 無盡仙界篇遷移：舊版飛升完結的存檔直接接續（不重置），境界/資源全保留
 if (state.status === "ascended") {
 state.status = "playing";
@@ -1757,12 +1792,38 @@ if (state.status === "playing" && !state.breakthroughArc && !state.pendingTribul
 const loadArcPlan = arcPlanRaw(state, state.turn);
 if (!(loadArcPlan && !loadArcPlan.isFinale)) markBreakthroughArc(state);
 }
+// 離譜值取代因果遷移（只跑一次）：離譜值從常態起步、因果待觸發標籤
+// 靜默失效（欄位休眠保留不刪）、舊緩衝集（因果提示詞生成）丟棄重生、
+// 當前選項隱標籤打亂（突破方式選項 index 即方式不打亂）。當前連戰輪次
+// 不回滾，機緣錨定下週期生效（normalizeEventSchedule 指派）。
+if (!state.absurdityMigrated) {
+state.absurdityMigrated = true;
+state.absurdity = 30;
+for (const tag of state.karmaTags) {
+if (tag.status === "pending") { tag.status = "expired"; tag.resolvedTurn = state.turn; }
+}
+state.pregen = null; state.pregen2 = null; state.btBuffer = null;
+const btChoiceNow = state.breakthroughArc?.stage === "choice"
+&& state.turn === state.breakthroughArc.choiceTurn;
+if (!btChoiceNow && state.options.length === 3) state.options = shuffled(state.options);
+// 輪流起點依現行排程先後定：先到者先指派，不打亂玩家已存錢的預期
+if (state.protoAuction && (state.nextStoneTurn === 0
+|| state.protoAuction.eventTurn < state.nextStoneTurn)) {
+state.opportunityNextKind = "auction";
+} else {
+state.opportunityNextKind = "stone";
+}
+if (state.status === "playing") {
+notes.push("🌀 天機改版：選項不再標莽/穩/騷、順序打亂，憑內容選——你的選擇會悄悄改變之後劇情的瘋狂程度（常選騷操作，世界會越來越離譜；選穩則降溫）；拍賣/賭石改錨定大事件前一集輪流戰前補給、每週期各一場（當前連戰不回滾，下週期生效）");
+}
+}
+if (state.eventArc && !state.eventArc.id) state.eventArc.id = uid();
 // 事件密度預算遷移：連戰期間機緣互斥順延、特殊事件錯開、宿敵融入陣營
 const scheduleNotes = normalizeEventSchedule(state);
 if (!state.densityMigrated) {
 state.densityMigrated = true;
 if (state.status === "playing") {
-notes.push(`⚔️ 事件密度調整：連戰期間專心連戰——拍賣/賭石/機緣集/渡劫撞連戰一律順延到決戰後錯開，宿敵撞連戰改混入敵方陣營出場不另佔集，宿敵/拍賣/賭石間隔拉開、日常集不再被擠掉${scheduleNotes.length ? `（${scheduleNotes.join("、")}）` : ""}`);
+notes.push(`⚔️ 事件密度調整：連戰期間專心連戰——拍賣/賭石錨定大事件前一集與週期中段輪流、機緣集/渡劫撞連戰順延錯開，宿敵撞連戰改混入敵方陣營出場不另佔集${scheduleNotes.length ? `（${scheduleNotes.join("、")}）` : ""}`);
 }
 }
 syncIdentity(state);
@@ -2018,7 +2079,7 @@ return btBufferGenInFlight;
 const btMethodLabel = (method: string, kind: string): string =>
 method === "instant" ? (kind === "築基試煉" ? "當場闖三關" : "當場渡劫")
 : method === "seclusion" ? "閉關衝關" : method === "suppress" ? "壓制蓄勢" : "";
-// 契機集選項：方式即契機，各有演出差異與因果傾向。壓制上限三次計數
+// 契機集選項：方式即契機，各有演出差異（離譜值影響：當場莽/閉關穩/壓制騷）。壓制上限三次計數
 // （用戶 2026-12-25 定案，防無限壓制）：選項明示第幾次/共三次與連破預覽，
 // 三次壓滿後選項只剩當場/閉關，強制突破。
 const BT_SUPPRESS_RISK = [
@@ -2036,11 +2097,11 @@ const base: GameState["options"] = [
 { label: gate ? "當場闖三關，戰中築基" : "當場渡劫，戰中破境", style: "莽",
 risk: forced ? "壓無可壓・當眾破境" : "接招頓悟・當眾破境",
 rewardHint: `踏入${target}，威名大漲${forced ? "・蓄勢三層一次爆發" : ""}`,
-karmaHint: "🧶 威名↑仇家↑・戰中破境名聲傳開，挑戰者聞名而來" },
+karmaHint: "" },
 { label: "先接招，後閉關衝關", style: "穩",
 risk: forced ? "壓無可壓・閉關衝關" : "閉關蓄勢・根基最穩",
 rewardHint: `踏入${target}，壽元氣運雙收${forced ? "・蓄勢三層一次爆發" : ""}`,
-karmaHint: "🧶 機緣↑・閉關頓悟留後手，出關即立威" },
+karmaHint: "" },
 ];
 if (forced) return base; // 壓制三次已滿：只剩當場/閉關，強制突破
 const nth = arc.suppressCount + 1;
@@ -2049,9 +2110,7 @@ return [...base,
 { label: `壓制蓄勢，扮豬吃虎（${nth}/${BT_SUPPRESS_CAP}）`, style: "騷",
 risk: BT_SUPPRESS_RISK[arc.suppressCount] ?? BT_SUPPRESS_RISK[0] as string,
 rewardHint: `蓄勢 +1 層（共 ${nth} 層），突破連破至${nextSuppress}`,
-karmaHint: nth >= BT_SUPPRESS_CAP
-? "🧶 威名↑仇家↑・天劫感應壓無可壓，下集強制突破"
-: "🧶 機緣↑威名↑・扮豬吃虎引來關注，爆發時更打臉" },
+karmaHint: "" },
 ];
 }
 // 標記契機（結算/遷移共用）：本集劇情不動，選項換突破方式，集尾鉤子點明。
@@ -2140,7 +2199,7 @@ let ticketsGain = 0;
 let tribulationTriggered: string | null = null;
 let tribulationDeferred: string | null = null;
 const poolBefore = state.cultivationPool;
-// 突破入口統一守衛（全路徑）：連戰決戰前不論劇情結算/丹藥池/機緣跳階/因果造化，
+// 突破入口統一守衛（全路徑）：連戰決戰前不論劇情結算/丹藥池/機緣跳階，
 // 一律封頂 0 層入蓄勢池。判定只看排程（state.turn 已是本集），不看種子標籤——
 // 緩衝集標籤不符、選宗門撞期等漏路徑也擋得住（舊版只在 applyTurn 依標籤鎖，
 // 標籤不符就整集解鎖破境）。決戰集才釋放結算；天劫觸發順延到落幕後下一集，
@@ -2467,10 +2526,45 @@ if (state.realmIdx >= 117) add("準聖大能：混沌海稱尊");
 if (state.realmIdx >= 135) add("天道主宰：與天道平起平坐");
 }
 
-// ---------- 因果標籤系統（零額外生成） ----------
-// 選項結算記標籤：傾向值五軸長期累積（善緣/仇家/威名/機緣/狠辣，合併壓縮不逐事記帳）
-// ＋具體事件標籤（到期強制觸發因果事件，錯過就交代失效）。分類全靠關鍵詞＋風格程式判定，
-// 觸發時提示詞只帶原事件一句話，不多跑一次生成。
+// ---------- 離譜值系統（取代因果，零額外生成） ----------
+// 用戶定案 2026-12-25（AB 實測＋數值模擬後）：隱藏離譜值初始 30，每集選項
+// 結算先衰減 15% 再加（莽+8/騷+22/穩-12，夾 0-95），生成時依檔位塞一句
+// 瘋狂度指令。日常選擇（莽多騷中穩少）維持常態到微瘋，連選騷才衝離譜/
+// 癲狂，選穩降溫；癲狂檔加因果承接約束防連貫崩壞（AB 實測高檔連貫下降）。
+// 預生成管線下本集選擇影響下下集生成（緩衝集已備好），跨檔衝上離譜/癲狂
+// 時顯示集模板補一句異象即時回饋（applyTurn），不重跑生成、零等待不破。
+const ABSURD_DELTA: Record<string, number> = { "莽": 8, "騷": 22, "穩": -12 };
+const ABSURD_TIERS = [
+{ max: 20, name: "克制", line: "本集克制寫實：交鋒乾脆俐落、對手反應合理，爽點靠實力碾壓，不堆異象。" },
+{ max: 40, name: "常態", line: "本集常態爽文節奏：打臉乾脆、圍觀震驚、對手心態變化，場面熱鬧但不失控。" },
+{ max: 65, name: "微瘋", line: "本集微瘋：加入一個出人意料的反轉或騷操作，對手反應誇張一級，圍觀集體失態。" },
+{ max: 85, name: "離譜", line: "本集高度離譜：連環反轉、對手心態崩塌當眾社死、異象或寶物認主等誇張場面至少兩個，台詞更癲；但因果承接清楚，上集鉤子與本集事件接得上，主角必贏邏輯不崩。" },
+{ max: 96, name: "癲狂", line: "本集癲狂離譜：天道、圍觀、對手全員失態，多重反轉疊加，場面越大越好；但守因果承接——上集鉤子、本集對手與勝負邏輯必須連貫，境界不亂寫，主角必贏。" },
+] as const;
+function absurdTier(value: number): { name: string; line: string; rank: number } {
+const v = Math.max(0, Math.min(95, value));
+const idx = ABSURD_TIERS.findIndex((t) => v < t.max);
+const tier = ABSURD_TIERS[idx < 0 ? ABSURD_TIERS.length - 1 : idx] as typeof ABSURD_TIERS[number];
+return { name: tier.name, line: tier.line, rank: idx < 0 ? ABSURD_TIERS.length - 1 : idx };
+}
+const absurdityLine = (state: GameState): string => absurdTier(state.absurdity).line;
+// 選項結算更新：先衰減 15%（向常態回落）再加風格增量，封頂 95 不無限癲狂
+function updateAbsurdity(state: GameState, style: string): void {
+const delta = ABSURD_DELTA[style] ?? 0;
+state.absurdity = Math.max(0, Math.min(95, Math.round(state.absurdity * 0.85) + delta));
+}
+// 跨檔即時回饋句（模板插入，不生成）：衝上離譜/癲狂當集補異象，輪換不重複
+const ABSURD_ESCALATION = [
+"話音未落，天邊異象陡生，雲層翻湧如潮，在場眾人齊齊變色——這一幕，已經超出所有人的預料。",
+"就在此時，異象沖天而起，圍觀者集體失態，有人腿軟跪倒，有人喃喃自語不敢相信眼前所見。",
+"天地靈氣忽然暴走匯聚，異象連連，連遠處閉關的老怪都被驚動，神識齊刷刷探了過來。",
+"場面徹底失控——異象、驚呼、倒吸涼氣聲浪一波高過一波，所有人都意識到：事情鬧大了。",
+] as const;
+
+// ---------- 因果標籤系統（休眠保留，2026-12-25 退場） ----------
+// 欄位與分類函數保留供存檔相容與日後恢復；KARMA_DORMANT 開啟期間不記帳、
+// 不觸發、不影響抽籤與跳階，選項不帶因果預告。離譜值取代其長期累積角色。
+const KARMA_DORMANT = true;
 type KarmaAxis = "benevolence" | "enmity" | "fame" | "fortune" | "ruthless";
 interface KarmaClass {
 kind: string; strong: boolean;
@@ -2528,11 +2622,12 @@ kind: "fortune", strong: false, axes: { fortune: 3, fame: 1 },
 hint: "🧶 機緣↑・騷操作引來關注", tagVerb: "反套路出圈、引來各方關注",
 };
 }
-const karmaHintFor = (label: string, thrill: string, style: string) =>
+export const karmaHintFor = (label: string, thrill: string, style: string) => // 休眠保留（選項不再顯示因果預告）
 classifyKarma(label, thrill, style).hint;
 
 // 選項結算記因果：傾向累積＋（強關鍵詞或待觸發不多時）埋具體標籤，2-3 集後到期觸發
 function recordKarma(state: GameState, option: { label: string; risk: string; style: string }): string[] {
+if (KARMA_DORMANT) return []; // 休眠：不記因果帳（離譜值在 chooseOption 結算）
 const cls = classifyKarma(option.label, option.risk, option.style);
 for (const [axis, delta] of Object.entries(cls.axes) as [KarmaAxis, number][]) {
 state.karma[axis] = Math.max(0, Math.min(100, state.karma[axis] + delta));
@@ -2572,6 +2667,7 @@ debt: { event: "故人重逢", desc: "靠山人情兌現，長老使者親臨撐
 // 到期標籤強制觸發：提示詞只帶原事件一句話＋兌現方向，零額外生成
 function karmaInstruction(state: GameState, targetTurn: number, excludeTagIds: string[] = []):
 { text: string; tagId: string; forcedEvent: string } | null {
+if (KARMA_DORMANT) return null; // 休眠：不強制觸發因果事件
 const due = state.karmaTags
 .filter((t) => t.status === "pending" && t.dueTurn <= targetTurn && !excludeTagIds.includes(t.id))
 .sort((a, b) => a.dueTurn - b.dueTurn)[0];
@@ -2585,6 +2681,7 @@ text: `因果觸發：${due.text}，本集兌現這段因果——${trigger.desc
 }
 // 本集結算兌現/失效因果標籤＋傾向值長期效應（善緣報恩、威名漲聲望、機緣添氣運）
 function settleKarma(state: GameState, seed: string): string[] {
+if (KARMA_DORMANT) return []; // 休眠：不兌現因果標籤/傾向效應
 const lines: string[] = [];
 const tagId = seed.split("|")[4] ?? "";
 if (tagId) {
@@ -2690,6 +2787,7 @@ const totalStages = pick([2, 3, 3] as const);
 const stageIdx = totalStages === 2 ? [0, 2] : [0, 1, 2];
 const title = kind === "sectwar" && state.sect ? `${state.sect}保衛戰` : pick(def.titles);
 return {
+id: uid(),
 kind, title, scene: def.scene,
 foes: stageIdx.map((i) => def.foes[i] ?? "強敵"),
 favoredSchool: pick(def.favored),
@@ -2705,7 +2803,7 @@ const arc = state.eventArc;
 if (!arc) return null;
 return { start: arc.startTurn, finale: arc.startTurn + arc.totalStages - 1, total: arc.totalStages };
 }
-function inArcWindow(state: GameState, turn: number): boolean {
+export function inArcWindow(state: GameState, turn: number): boolean { // 排程守衛共用（錨定改版後保留）
 const win = arcWindow(state);
 return Boolean(win && turn >= win.start && turn <= win.finale);
 }
@@ -2730,38 +2828,106 @@ function arcForTurn(state: GameState, targetTurn: number): ArcPlan | null {
 if (state.pendingFortune) return null;
 return arcPlanRaw(state, targetTurn);
 }
-// ---------- 事件密度預算（排程器） ----------
-// 每約 10 集預算（30 集 x2000 輪模擬）：大事件連戰約 2.6 集、宿敵獨立出場
-// 約 2.1 次（另約 0.8 次撞連戰融入敵方陣營不另佔集）、機緣互動（拍賣+賭石
-// 合計，不佔劇情集）約 2.3 次、機緣集約 0.9 集、無特殊事件的純日常集約 3.1 集。
-// 落實方式：間隔拉開（拍賣 6-8 集、賭石 4-5 集、機緣集 4-6 集、宿敵 3-4 集、
-// 大事件決戰後 6-9 集再開）＋互斥順延（連戰期間拍賣/賭石/機緣集/渡劫一律
-// 順延到決戰後錯開：賭石決戰+2、機緣集決戰+3、拍賣決戰+4，決戰後先喘一集）
-// ＋特殊事件彼此至少間隔 2 集，不連環擠在同一段。回傳順延說明（無變更回空）。
+// ---------- 機緣錨定排程（排程器） ----------
+// 用戶定案 2026-12-25：每大事件週期保證 2 集機緣——一集週期中段、一集
+// 大事件前一集（戰前補給：被動寶物/跳階蓄勢在連戰前到手），拍賣/賭石
+// 嚴格輪流不靠隨機，不被連戰順延過大事件（錨定集永遠在開打前一集，
+// 排程器永不把錨定推過大事件；玩家主動先離開才走錯過補玩）。突破弧
+// 期間不插入（中段撞突破弧順延到立威後、無空間則本週期只留錨定集；
+// 大事件開打被突破弧順延時錨定集跟著移）。當前輪次不回滾：連戰已開打
+// 不補指派，下週期（決戰後新弧定案）才錨定。機緣集（選宗門）維持互斥
+// 順延與間隔。回傳排程說明（無變更回空）。
+type OpportunityKind = "auction" | "stone";
+const otherOpportunityKind = (k: OpportunityKind): OpportunityKind =>
+k === "auction" ? "stone" : "auction";
+const opportunityKindLabel = (k: string): string => k === "auction" ? "拍賣會" : "坊市賭石";
+// 週期槽位計算（純函數，測試探針共用）：錨定＝大事件前一集，中段取
+// 指派點與錨定的中點（至少指派後 2 集、與錨定至少隔 2 集）；空間不足
+// （弧太近）只留錨定集，輪流順序由 nextKindAfter 接續不跳號。
+function computeCycleSlots(assignTurn: number, arcStart: number, nextKind: OpportunityKind):
+{ midKind: string; anchorKind: OpportunityKind; midTurn: number; anchorTurn: number; nextKindAfter: OpportunityKind } {
+const anchorTurn = arcStart - 1;
+const midTurn = assignTurn + Math.max(2, Math.floor((anchorTurn - assignTurn) / 2));
+if (midTurn <= anchorTurn - 2) {
+return { midKind: nextKind, anchorKind: otherOpportunityKind(nextKind),
+midTurn, anchorTurn, nextKindAfter: nextKind };
+}
+return { midKind: "", anchorKind: nextKind, midTurn: 0, anchorTurn,
+nextKindAfter: otherOpportunityKind(nextKind) };
+}
+// 把槽位落實到既有 due 欄位（protoAuction.eventTurn / nextStoneTurn）：
+// 未來排程直接改集數；已到期未玩（錯過補玩）不覆寫，等結算後再指派。
+function materializeOpportunity(state: GameState, kind: string, turn: number): void {
+const effective = turn > state.turn ? turn : state.turn + 1;
+if (kind === "auction") {
+if (!state.protoAuction) state.protoAuction = makeAuction(state, state.turn, effective);
+else if (state.protoAuction.eventTurn > state.turn) state.protoAuction.eventTurn = effective;
+} else if (kind === "stone") {
+if (state.nextStoneTurn === 0 || state.nextStoneTurn > state.turn) {
+state.nextStoneTurn = effective;
+}
+}
+}
+// 結算標記本週期槽位已玩（以種類＋集數對位，上一週期錯過補玩不誤標）
+function markOpportunityPlayed(state: GameState, kind: OpportunityKind, eventTurn: number): void {
+if (kind === state.opportunityMidKind && eventTurn === state.opportunityMidTurn) {
+state.opportunityMidPlayed = true;
+} else if (kind === state.opportunityAnchorKind && eventTurn === state.opportunityAnchorTurn) {
+state.opportunityAnchorPlayed = true;
+}
+}
+function syncOpportunitySchedule(state: GameState, notes: string[]): void {
+const arc = state.eventArc;
+if (!arc) return;
+if (!arc.id) arc.id = uid();
+if (arc.startTurn <= state.turn) return; // 當前輪次不回滾：連戰已開打不補錨定
+if (state.opportunityCycleId !== arc.id) {
+const nextKind: OpportunityKind = state.opportunityNextKind === "auction" ? "auction" : "stone";
+const slots = computeCycleSlots(state.turn, arc.startTurn, nextKind);
+state.opportunityCycleId = arc.id;
+state.opportunityMidKind = slots.midKind;
+state.opportunityAnchorKind = slots.anchorKind;
+state.opportunityMidTurn = slots.midTurn;
+state.opportunityAnchorTurn = slots.anchorTurn;
+state.opportunityMidPlayed = !slots.midKind;
+state.opportunityAnchorPlayed = false;
+state.opportunityNextKind = slots.nextKindAfter;
+notes.push(slots.midKind
+? `機緣錨定：${opportunityKindLabel(slots.midKind)}第 ${slots.midTurn} 集（週期中段）、${opportunityKindLabel(slots.anchorKind)}第 ${slots.anchorTurn} 集（大事件「${arc.title}」前一集戰前補給）`
+: `機緣錨定：${opportunityKindLabel(slots.anchorKind)}第 ${slots.anchorTurn} 集（大事件「${arc.title}」前一集戰前補給）`);
+} else if (!state.opportunityAnchorPlayed) {
+// 大事件開打被突破弧/選宗門順延：錨定集跟著移到開打前一集，不被順延過大事件
+const anchorTurn = arc.startTurn - 1;
+if (anchorTurn !== state.opportunityAnchorTurn && anchorTurn > state.turn) {
+state.opportunityAnchorTurn = anchorTurn;
+}
+}
+// 突破弧期間不插入：中段集撞突破弧順延到立威集後，無空間本週期只留錨定
+const btArc = state.breakthroughArc;
+if (btArc && !state.opportunityMidPlayed && state.opportunityMidTurn > state.turn
+&& state.opportunityMidTurn <= btArc.standTurn) {
+const candidate = btArc.standTurn + 1;
+if (candidate <= state.opportunityAnchorTurn - 2) {
+state.opportunityMidTurn = candidate;
+} else {
+state.opportunityMidPlayed = true; // 本週期中段取消，錨定集保留、輪流不跳號
+notes.push("機緣中段撞突破關卡，本週期只留大事件前一集戰前補給");
+}
+}
+if (!state.opportunityMidPlayed && state.opportunityMidKind) {
+materializeOpportunity(state, state.opportunityMidKind, state.opportunityMidTurn);
+}
+if (!state.opportunityAnchorPlayed && state.opportunityAnchorKind) {
+materializeOpportunity(state, state.opportunityAnchorKind, state.opportunityAnchorTurn);
+}
+}
 function normalizeEventSchedule(state: GameState): string[] {
 if (state.status !== "playing") return [];
 const notes: string[] = [];
 const win = arcWindow(state);
-interface Slot { kind: string; label: string; offset: number; get: () => number; set: (v: number) => void }
-const slots: Slot[] = [];
-if (state.protoAuction) slots.push({ kind: "auction", label: "拍賣會", offset: 4,
-get: () => state.protoAuction?.eventTurn ?? 0,
-set: (v) => { if (state.protoAuction) state.protoAuction.eventTurn = v; } });
-if (state.nextStoneTurn > 0) slots.push({ kind: "stone", label: "坊市賭石", offset: 2,
-get: () => state.nextStoneTurn, set: (v) => { state.nextStoneTurn = v; } });
-slots.push({ kind: "fortune", label: "機緣集", offset: 3,
-get: () => state.nextFortuneTurn, set: (v) => { state.nextFortuneTurn = v; } });
-// 突破四集弧鎖定：契機/演出/立威四集不插連戰與機緣——拍賣/賭石/機緣集
-// 順延到立威集之後錯開，大事件開打順延，宿敵改到立威集出場（不另佔集）
 const btArc = state.breakthroughArc;
-// 已到期（due <= 目前集數）的機緣不順延：玩家可能正開著賭石/拍賣彈窗結算中
-// （推進當下才生成突破弧/新排程），把 due 往後推會令合法結算被守衛擋下、
-// 畫面打回決策點無限重切。逾期未玩的也照舊錯過補切，不消失。
-const dueNow = (slot: Slot) => slot.get() <= state.turn;
+// 突破四集弧鎖定：大事件開打順延到立威後，宿敵改到立威集出場（不另佔集）
 if (btArc) {
-for (const slot of slots) {
-if (!dueNow(slot) && slot.get() <= btArc.standTurn + 1) slot.set(btArc.standTurn + 1 + slot.offset);
-}
 if (state.eventArc && state.eventArc.startTurn > state.turn
 && state.eventArc.startTurn <= btArc.standTurn + 1) {
 state.eventArc.startTurn = btArc.standTurn + 2;
@@ -2770,33 +2936,26 @@ if (state.rival && btArc.stage !== "stand" && state.rival.nextReturnTurn < btArc
 state.rival.nextReturnTurn = btArc.standTurn;
 }
 }
+syncOpportunitySchedule(state, notes);
+// 機緣集（選宗門）：連戰/突破弧互斥順延，且與機緣錨定集至少間隔 2 集
+if (state.nextFortuneTurn > state.turn) {
+let fortune = state.nextFortuneTurn;
 for (let pass = 0; pass < 4; pass++) {
-let changed = false;
-// 連戰互斥：排程落在連戰窗口（或決戰後一集內、或已逾期且下一集就進連戰）→ 順延決戰後錯開
-if (win && win.finale >= state.turn) {
-for (const slot of slots) {
-const due = slot.get();
-const hitsArc = !dueNow(slot) && ((due >= win.start && due <= win.finale + 1)
-|| (due <= state.turn && state.turn + 1 >= win.start && state.turn < win.finale));
-if (hitsArc) {
-const next = win.finale + slot.offset;
-if (next !== due) { slot.set(next); changed = true;
-notes.push(`${slot.label}順延至第 ${next} 集（連戰後）`); }
+let next = fortune;
+if (btArc && next <= btArc.standTurn + 1) next = btArc.standTurn + 4;
+if (win && win.finale >= state.turn && next >= win.start && next <= win.finale + 1) {
+next = win.finale + 3;
 }
+for (const oppTurn of [state.opportunityMidTurn, state.opportunityAnchorTurn]) {
+if (oppTurn > state.turn && Math.abs(next - oppTurn) < 2) next = oppTurn + 2;
 }
+if (next === fortune) break;
+fortune = next;
 }
-// 特殊事件間隔：彼此至少隔 2 集，後到者順延（不擠同一段連環觸發）
-const sorted = [...slots].sort((a, b) => a.get() - b.get());
-let prevDue = -Infinity;
-for (const slot of sorted) {
-const due = slot.get();
-if (due < prevDue + 2 && !dueNow(slot)) {
-slot.set(prevDue + 2); changed = true;
-notes.push(`${slot.label}順延至第 ${prevDue + 2} 集（與其他機緣錯開）`);
+if (fortune !== state.nextFortuneTurn) {
+state.nextFortuneTurn = fortune;
+notes.push(`機緣集順延至第 ${fortune} 集（與連戰/機緣錨定錯開）`);
 }
-prevDue = slot.get();
-}
-if (!changed) break;
 }
 return [...new Set(notes)];
 }
@@ -2834,11 +2993,13 @@ if (!plan.isFinale) return "本集只跨數日（連戰當下），緊接上一�
 const catchUp = (plan.arc.deferredDays ?? 0) + plannedDays;
 return `本集決戰只在數日內打完，落幕後閉關消化戰意造化約${formatSpan(Math.max(7, catchUp))}，結尾點明歲月補跳、故人與江湖變化，轉入新篇章。`;
 }
-// 每集生成計畫：大事件集走狀態機（場景固定、對手升級、因果標籤順延到弧後），
-// 一般集走原抽籤＋因果。回傳種子與一行提示詞標籤，三個生成點共用。
+// 每集生成計畫：大事件集走狀態機（場景固定、對手升級），一般集走抽籤；
+// 每集提示詞尾端塞一句離譜檔位指令，種子尾欄記生成檔位（跨檔即時回饋
+// 與量測用，不進提示詞）。回傳種子與一行提示詞標籤，三個生成點共用。
 function planEpisode(state: GameState, targetTurn: number, extraExclude: string[] = [], excludeKarmaIds: string[] = [], prevStory = ""):
 { seed: EpisodeSeed; label: string; promptLine: string; systemPrompt?: string} {
-// 突破四集弧：演出集五段弧、立威集新境界碾壓，專屬 prompt 不走日常抽籤/因果
+const absTier = absurdTier(state.absurdity);
+// 突破四集弧：演出集五段弧、立威集新境界碾壓，專屬 prompt 不走日常抽籤
 const btTag = btTagFor(state, targetTurn);
 const btArc = state.breakthroughArc;
 if (btTag && btArc) {
@@ -2850,9 +3011,9 @@ const toMajorName = realmMajorName(majorOf(btArc.toRealmIdx));
 if (btTag === "bt:performance") {
 const seed: EpisodeSeed = { event: "突破關卡", scene: stageFor(state), opponent: enemyFor(state), thrill };
 return {
-seed, label: `${seedLabel(seed)}||bt:performance`,
+seed, label: `${seedLabel(seed)}||bt:performance|abs:${absTier.name}`,
 systemPrompt: BT_PERFORMANCE_SYSTEM_PROMPT,
-promptLine: `突破關卡集（${btArc.kind}）：五段弧依序寫——①接招：${enemyFor(state)}來襲叫陣（${pickBy(["對手想趁突破前扼殺主角", "對手嫉妒契機、想搶奪這份機緣", "對手嘴硬說圓滿不算什麼、要當眾打碎契機", "對手搬出靠山壯膽來打斷突破"], btArc.performanceTurn)}），主角以圓滿修為接招、交鋒至少三回合；②契機：交鋒中氣息鬆動、頓悟契機已至（勿寫死當場或閉關，用「你早有準備」帶過突破方式）；③打臉：突破前先以舊境界越級鎮壓對手，圍觀震驚、對手心態崩塌；④突破：${btArc.kind}降臨考驗（勿寫精確層數、勿寫壓制蓄勢層數——演出集在契機標記當下就預生成、壓制幾層未定，蓄勢爆發由系統句補），主角必勝踏入${toMajorName}期，威壓席捲全場；⑤新境界：威壓之下眾人改口稱頌，結尾鉤子——有人明知主角已突破還敢來挑釁，或${enemyOf(btArc.toRealmIdx)}盯上了主角。`,
+promptLine: `突破關卡集（${btArc.kind}）：五段弧依序寫——①接招：${enemyFor(state)}來襲叫陣（${pickBy(["對手想趁突破前扼殺主角", "對手嫉妒契機、想搶奪這份機緣", "對手嘴硬說圓滿不算什麼、要當眾打碎契機", "對手搬出靠山壯膽來打斷突破"], btArc.performanceTurn)}），主角以圓滿修為接招、交鋒至少三回合；②契機：交鋒中氣息鬆動、頓悟契機已至（勿寫死當場或閉關，用「你早有準備」帶過突破方式）；③打臉：突破前先以舊境界越級鎮壓對手，圍觀震驚、對手心態崩塌；④突破：${btArc.kind}降臨考驗（勿寫精確層數、勿寫壓制蓄勢層數——演出集在契機標記當下就預生成、壓制幾層未定，蓄勢爆發由系統句補），主角必勝踏入${toMajorName}期，威壓席捲全場；⑤新境界：威壓之下眾人改口稱頌，結尾鉤子——有人明知主角已突破還敢來挑釁，或${enemyOf(btArc.toRealmIdx)}盯上了主角。${absTier.line}`,
 };
 }
 const seed: EpisodeSeed = { event: "新境界立威", scene: stageFor({ ...state, realmIdx: btArc.toRealmIdx }), opponent: enemyOf(btArc.toRealmIdx), thrill };
@@ -2860,9 +3021,9 @@ const rivalLine = state.rival
 ? `宿敵「${state.rival.name}」混在挑戰者陣營中放狠話助陣，口頭禪「${state.rival.catchphrase}」，被新境界威壓當眾打臉，${rivalBreakdownReaction(state.rival.faceSlaps)}，望背影咬牙，篇幅一段不搶立威主線。`
 : "";
 return {
-seed, label: `${seedLabel(seed)}||bt:stand`,
+seed, label: `${seedLabel(seed)}||bt:stand|abs:${absTier.name}`,
 systemPrompt: BT_STAND_SYSTEM_PROMPT,
-promptLine: `新境界立威集：主角剛突破至${toMajorName}期，消息早已傳開——${enemyOf(btArc.toRealmIdx)}明知主角已突破還敢來挑釁立威（禁止寫情報落後、禁止寫低估境界、禁止寫情報有誤，對手是明知山有虎偏向虎山行），帶外援陣營當眾叫陣。${pickBy(POST_BREAKTHROUGH_REACTIONS, btArc.standTurn)}。主角以新境界威壓碾壓全場，交鋒至少三回合（試探→震驚加碼→底牌盡出→一招鎮壓），圍觀勢力紛紛改口稱頌、威名傳開。${rivalLine}結尾鉤子轉向新篇章新舞台。`,
+promptLine: `新境界立威集：主角剛突破至${toMajorName}期，消息早已傳開——${enemyOf(btArc.toRealmIdx)}明知主角已突破還敢來挑釁立威（禁止寫情報落後、禁止寫低估境界、禁止寫情報有誤，對手是明知山有虎偏向虎山行），帶外援陣營當眾叫陣。${pickBy(POST_BREAKTHROUGH_REACTIONS, btArc.standTurn)}。主角以新境界威壓碾壓全場，交鋒至少三回合（試探→震驚加碼→底牌盡出→一招鎮壓），圍觀勢力紛紛改口稱頌、威名傳開。${rivalLine}結尾鉤子轉向新篇章新舞台。${absTier.line}`,
 };
 }
 const arcPlan = arcForTurn(state, targetTurn);
@@ -2887,19 +3048,19 @@ const hookLine = hook
 : "";
 return {
 seed,
-label: `${seedLabel(seed)}||${arcTagFor(state, targetTurn)}${finaleMat? `|mat:${finaleMat}`: ""}`,
+label: `${seedLabel(seed)}||${arcTagFor(state, targetTurn)}${finaleMat? `|mat:${finaleMat}`: ""}|abs:${absTier.name}`,
 systemPrompt: arcPlan.isFinale? ARC_FINALE_SYSTEM_PROMPT: ARC_SYSTEM_PROMPT,
-promptLine: `大事件弧「${arcPlan.arc.title}」第${arcPlan.stage}/${arcPlan.total}集（${arcPlan.label}）章節「${arcChapterName(arcPlan)}」：${hookLine}戰場「${arcPlan.arc.scene}」全景開場，對手「${arcPlan.foe}」比上一集更強，敵方陣營有人隔空放話或陣前議論、群像各方勢力立場隨戰局變化。${arcPlan.isFinale
+promptLine: `大事件弧「${arcPlan.arc.title}」（${arcPlan.label}）章節「${arcChapterName(arcPlan)}」：${hookLine}戰場「${arcPlan.arc.scene}」全景開場，對手「${arcPlan.foe}」比上一集更強，敵方陣營有人隔空放話或陣前議論、群像各方勢力立場隨戰局變化。${arcPlan.isFinale
 ? `本集大決戰收尾、大事件落幕：決戰勝利後戰意與造化灌體、氣息節節攀升連破在即（勿寫精確層數、勿寫跨大境界突破完成），戰利品含進化材料「${finaleMat? EVO_MATERIALS[finaleMat].label: "神獸精血"}」落入主角手中點名一句，名聲大漲，結尾閉關消化後鉤子轉向新篇章`
-: "連戰鎖境：主角境界全程不變，修為戰意蓄勢壓而不發（一句帶過即可），禁止寫突破、禁止寫閉關修煉、禁止完結大事件；本集得勝但結尾更大敵人壓境、留連戰鉤子"}。`,
+: "連戰鎖境：主角境界全程不變，修為戰意蓄勢壓而不發（一句帶過即可），禁止寫突破、禁止寫閉關修煉、禁止完結大事件；本集得勝但結尾更大敵人壓境、留連戰鉤子"}。${absTier.line}`,
 };
 }
 const karma = karmaInstruction(state, targetTurn, excludeKarmaIds);
 const seed = drawSeed(state, extraExclude, karma?.forcedEvent ?? "");
 return {
 seed,
-label: seedLabel(seed) + (karma ? `|${karma.tagId}` : ""),
-promptLine: `${seedText(seed)}${karma ? karma.text : ""}`,
+label: `${seedLabel(seed)}|${karma?.tagId ?? ""}||abs:${absTier.name}`, // 欄位：事件|場景|對手|爽點|因果(休眠)|弧標籤|abs檔位
+promptLine: `${seedText(seed)}${karma ? karma.text : ""}${absTier.line}`,
 };
 }
 
@@ -2918,7 +3079,7 @@ return ["同門天驕", "執事長老", "世家子弟", "散修惡霸", "拍賣�
 }
 interface EpisodeSeed { event: string; scene: string; opponent: string; thrill: string }
 const seedLabel = (seed: EpisodeSeed) => `${seed.event}|${seed.scene}|${seed.opponent}|${seed.thrill}`;
-// 傾向值影響事件抽籤權重：善緣多遇故人、仇家多遇夜襲、威名多遇挑戰、機緣多遇造化
+// 因果傾向抽籤權重表（休眠保留，KARMA_DORMANT 期間不生效）
 const EVENT_KARMA_WEIGHTS: Record<string, [KarmaAxis, number]> = {
 "故人重逢": ["benevolence", 0.06], "護送任務": ["benevolence", 0.04], "坊市奇遇": ["benevolence", 0.02],
 "夜襲反殺": ["enmity", 0.06], "清算舊帳": ["enmity", 0.05], "賭鬥立威": ["enmity", 0.03],
@@ -2936,11 +3097,12 @@ const fresh = pool.filter((x) => !banned.has(x));
 return pick(fresh.length ? fresh : pool);
 };
 const drawEvent = (): string => {
-if (forcedEvent) return forcedEvent; // 因果到期強制觸發，事件定案不抽
+if (forcedEvent) return forcedEvent; // 強制事件定案不抽（因果休眠期間恆空）
 const banned = avoid(0);
 const fresh = SEED_EVENTS.filter((x) => !banned.has(x));
 const pool = fresh.length ? fresh : [...SEED_EVENTS];
 const weights = pool.map((event) => {
+if (KARMA_DORMANT) return 1; // 因果休眠：事件抽籤不再受傾向值影響
 const w = EVENT_KARMA_WEIGHTS[event];
 const ruthlessBoost = event === "清算舊帳" || event === "夜襲反殺" ? state.karma.ruthless * 0.03 : 0;
 return 1 + (w ? state.karma[w[0]] * w[1] : 0) + ruthlessBoost;
@@ -2995,22 +3157,22 @@ options: z.array(aiOptionSchema).length(3),
 type AiTurn = z.infer<typeof aiTurnSchema>;
 
 // 系統提示刻意壓短：實測長約束讓推演延遲大增（最小 prompt 1.7 秒 vs 完整約束 19-40 秒）
-const SYSTEM_PROMPT = `繁中修仙爽文，主角必贏反派吃癟。劇情200-280字小說筆法換行分段（對話獨立段）：場景細節→對手台詞「」嘲諷出招→主角應對→交鋒至少三回合（震驚加碼→再加碼→反殺）→圍觀反應與對手心態變化→「——」鉤子結尾。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列新得到的道具、禁止寫「新抽到的某物登場立功」，篇幅給對手來回；體現時間跨度，境界只寫大境界（築基期）或模糊修為（這等修為、氣息深不可測），禁止寫任何精確層數，跨大境界勿直接突破。對手明知主角大境界，禁止「情報有誤/情報落後/低估境界」台詞，反應改嘴硬、搬靠山、試探、倒戈、嫉妒破防。
+const SYSTEM_PROMPT = `繁中修仙爽文，主角必贏反派吃癟。劇情200-280字小說筆法換行分段（對話獨立段）：場景細節→對手台詞「」嘲諷出招→主角應對→交鋒至少三回合（震驚加碼→再加碼→反殺）→圍觀反應與對手心態變化→「——」鉤子結尾。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列新得到的道具、禁止寫「新抽到的某物登場立功」，篇幅給對手來回；體現時間跨度，境界只寫大境界（築基期）或模糊修為（這等修為、氣息深不可測），禁止寫任何精確層數，跨大境界勿直接突破。對手明知主角大境界，禁止「情報有誤/情報落後/低估境界」台詞，反應改嘴硬、搬靠山、試探、倒戈、嫉妒破防。禁止寫內部數值（打臉次數、聲望/戰力數值、集數、排程）。
 systemNotice【】20字內。options依結尾鉤子生成下集三個具體選項：label是具體行動（例：當眾打臉奪傳承、夜探秘境搶先機），勿用莽/穩/騷字眼、勿寫泛稱；三者依序偏正面硬剛/悶聲佈局/反套路，殊途同歸回同一主線；每項附thrill爽點與rewardHint獎勵，各異。`;
 
 // 大事件專屬提示詞：規格高於日常集（戰場全景/敵方陣營對話/群像立場/四回合交鋒），
 // 連戰集 280-340 字、決戰集 340-420 字（約 350 字高潮集），生成時間由預生成遮住。
-const ARC_SYSTEM_PROMPT = `繁中修仙爽文大事件連戰集，主角必贏反派吃癟。劇情280-340字小說筆法換行分段（對話獨立段），規格高於日常集：戰場全景開場（同一戰場上一集的痕跡、旗幟傷痕、圍觀勢力）→敵方陣營對話「」（壓軸者隔空放話或陣營議論內訌）→群像反應（各方勢力立場變化、有人倒戈有人押注）→交鋒至少四回合（試探→震驚加碼→底牌盡出→反殺）→對手心態崩塌與陣營潰散→「——」鉤子結尾（更大敵人壓境）。連戰鎖境：主角境界全程不變，禁止寫突破、閉關、歲月流逝，本集只跨數日緊接上一集；修為戰意蓄勢壓而不發一句帶過。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數。敵方明知主角境界，禁止「情報有誤/低估境界」台詞，反應改嘴硬、搬靠山、試探、倒戈、陣營內訌。
+const ARC_SYSTEM_PROMPT = `繁中修仙爽文大事件連戰集，主角必贏反派吃癟。劇情280-340字小說筆法換行分段（對話獨立段），規格高於日常集：戰場全景開場（同一戰場上一集的痕跡、旗幟傷痕、圍觀勢力）→敵方陣營對話「」（壓軸者隔空放話或陣營議論內訌）→群像反應（各方勢力立場變化、有人倒戈有人押注）→交鋒至少四回合（試探→震驚加碼→底牌盡出→反殺）→對手心態崩塌與陣營潰散→「——」鉤子結尾（更大敵人壓境）。連戰鎖境：主角境界全程不變，禁止寫突破、閉關、歲月流逝，本集只跨數日緊接上一集；修為戰意蓄勢壓而不發一句帶過。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數，禁止寫內部數值（打臉次數、聲望/戰力數值、集數、排程）。敵方明知主角境界，禁止「情報有誤/低估境界」台詞，反應改嘴硬、搬靠山、試探、倒戈、陣營內訌。
 systemNotice【】20字內。options依結尾鉤子生成下集三個具體選項：label是具體行動，勿用莽/穩/騷字眼、勿寫泛稱；三者依序偏正面硬剛/悶聲佈局/反套路，殊途同歸回同一主線；每項附thrill爽點與rewardHint獎勵，各異。`;
-const ARC_FINALE_SYSTEM_PROMPT = `繁中修仙爽文大事件決戰集，主角必贏反派吃癟，這是整場連戰的高潮。劇情340-420字小說筆法換行分段（對話獨立段），規格明顯高於日常集：戰場全景開場（決戰氛圍、上一集痕跡、各方勢力齊聚）→敵方陣營對話「」（幕後大佬親自放話、陣營眾人附和或動搖）→群像反應（各方立場表態、圍觀者從看衰到震撼）→決戰交鋒至少四回合（試探→震驚加碼→底牌盡出→絕境反殺）→大佬心態崩塌、陣營潰散、戰利品與名聲大漲→戰意造化灌體氣息節節攀升（勿寫精確層數、勿寫跨大境界突破完成）→「——」鉤子結尾轉向新篇章。決戰只在數日內打完，落幕後閉關消化造化歲月流逝結尾一句帶過。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數。
+const ARC_FINALE_SYSTEM_PROMPT = `繁中修仙爽文大事件決戰集，主角必贏反派吃癟，這是整場連戰的高潮。劇情340-420字小說筆法換行分段（對話獨立段），規格明顯高於日常集：戰場全景開場（決戰氛圍、上一集痕跡、各方勢力齊聚）→敵方陣營對話「」（幕後大佬親自放話、陣營眾人附和或動搖）→群像反應（各方立場表態、圍觀者從看衰到震撼）→決戰交鋒至少四回合（試探→震驚加碼→底牌盡出→絕境反殺）→大佬心態崩塌、陣營潰散、戰利品與名聲大漲→戰意造化灌體氣息節節攀升（勿寫精確層數、勿寫跨大境界突破完成）→「——」鉤子結尾轉向新篇章。決戰只在數日內打完，落幕後閉關消化造化歲月流逝結尾一句帶過。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數，禁止寫內部數值（打臉次數、聲望/戰力數值、集數、排程）。
 systemNotice【】20字內。options依結尾鉤子生成下集三個具體選項：label是具體行動，勿用莽/穩/騷字眼、勿寫泛稱；三者依序偏正面硬剛/悶聲佈局/反套路，殊途同歸回同一主線；每項附thrill爽點與rewardHint獎勵，各異。`;
 
 // 突破演出集專屬提示詞：五段弧（接招→契機→打臉→突破→新境界）280-340 字，
 // 打臉在突破前（舊境界越級更爽），突破是收尾獎勵，新境界留鉤子給立威集。
-const BT_PERFORMANCE_SYSTEM_PROMPT = `繁中修仙爽文突破關卡集，主角必贏反派吃癟，這是跨大境界的高潮集。劇情280-340字小說筆法換行分段（對話獨立段），五段弧依序：①接招（對手來襲叫陣台詞「」嘲諷出招，主角接招交鋒至少三回合）→②契機（交鋒中氣息鬆動頓悟，契機已至，勿寫死當場或閉關）→③打臉（突破前以舊境界越級鎮壓對手，圍觀倒吸涼氣、對手心態崩塌）→④突破（考驗降臨，主角必勝踏入新大境界，威壓席捲全場）→⑤新境界（眾人改口稱頌，「——」鉤子結尾：有人明知突破還敢來挑釁）。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數。
+const BT_PERFORMANCE_SYSTEM_PROMPT = `繁中修仙爽文突破關卡集，主角必贏反派吃癟，這是跨大境界的高潮集。劇情280-340字小說筆法換行分段（對話獨立段），五段弧依序：①接招（對手來襲叫陣台詞「」嘲諷出招，主角接招交鋒至少三回合）→②契機（交鋒中氣息鬆動頓悟，契機已至，勿寫死當場或閉關）→③打臉（突破前以舊境界越級鎮壓對手，圍觀倒吸涼氣、對手心態崩塌）→④突破（考驗降臨，主角必勝踏入新大境界，威壓席捲全場）→⑤新境界（眾人改口稱頌，「——」鉤子結尾：有人明知突破還敢來挑釁）。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數，禁止寫內部數值（打臉次數、聲望/戰力數值、集數、排程）。
 systemNotice【】20字內，只寫契機已至/考驗將至，勿寫已突破或踏入新境界（境界結算在演出集讀完後）。options依結尾鉤子生成下集三個具體選項：label是具體行動，勿用莽/穩/騷字眼、勿寫泛稱；三者依序偏正面硬剛/悶聲佈局/反套路，殊途同歸回同一主線；每項附thrill爽點與rewardHint獎勵，各異。`;
 // 新境界立威集專屬提示詞：明知突破還敢來被碾壓，禁用情報落後套路。
-const BT_STAND_SYSTEM_PROMPT = `繁中修仙爽文新境界立威集，主角必贏反派吃癟。劇情240-320字小說筆法換行分段（對話獨立段）：挑戰者明知主角已突破新大境界還敢帶外援來挑釁（禁止情報落後、禁止低估境界、禁止情報有誤）→陣營放話台詞「」→主角新境界威壓碾壓，交鋒至少三回合（試探→震驚加碼→底牌盡出→一招鎮壓）→圍觀勢力改口稱頌、威名傳開→「——」鉤子結尾轉向新篇章。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數。
+const BT_STAND_SYSTEM_PROMPT = `繁中修仙爽文新境界立威集，主角必贏反派吃癟。劇情240-320字小說筆法換行分段（對話獨立段）：挑戰者明知主角已突破新大境界還敢帶外援來挑釁（禁止情報落後、禁止低估境界、禁止情報有誤）→陣營放話台詞「」→主角新境界威壓碾壓，交鋒至少三回合（試探→震驚加碼→底牌盡出→一招鎮壓）→圍觀勢力改口稱頌、威名傳開→「——」鉤子結尾轉向新篇章。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數，禁止寫內部數值（打臉次數、聲望/戰力數值、集數、排程）。
 systemNotice【】20字內。options依結尾鉤子生成下集三個具體選項：label是具體行動，勿用莽/穩/騷字眼、勿寫泛稱；三者依序偏正面硬剛/悶聲佈局/反套路，殊途同歸回同一主線；每項附thrill爽點與rewardHint獎勵，各異。`;
 
 // 注入量固定上限且刻意極簡（測速：注入越長推演越慢）：
@@ -3024,7 +3186,7 @@ const topArtifacts = [...state.inventory]
 .sort((a, b) => effPower(b) - effPower(a)).slice(0, 3);
 const best = topArtifacts.length ? topArtifacts[targetTurn % topArtifacts.length] : undefined;
 const bestLabel = best
-? `${best.name}${evoStageOf(best) > 0 ? `・進化${evoStageOf(best)}階` : ""}${best.affixes.length ? `（${best.affixes.map((a) => a.label).join("・")}）` : ""}`
+? `${best.name}${evoStageOf(best) > 0 ? "・進化形態" : ""}${best.affixes.length ? `（${best.affixes.map((a) => a.label).join("・")}）` : ""}`
 : "";
 // 進化形態一行注入：最強已進化者點名形態＋專屬台詞，劇情跟著形態走不寫回幼崽
 const evolvedTop = [...state.inventory]
@@ -3044,7 +3206,7 @@ const rebirthLine = state.rebirthCount > 0
 : `第${state.rebirthCount + 1}世原身重生：主角帶前世記憶先知先覺、步步搶先，宿敵同一人。`
 : "";
 // 出身只在前 3 集進提示詞（identityBrief 把關），之後只餵現身份稱號＋嘲諷素材
-return `${state.name}，${identityBrief(state, targetTurn)}，${rootName(state)}綁「${state.systemType}」，${routeText}，${majorRealmName(state.realmIdx)}${gateText}，舞台「${stageFor(state)}」對手「${enemyFor(state)}」，${state.age}歲第${targetTurn}集。${state.rival ? `宿敵「${state.rival.name}」勿換人，未指示出場時最多一句傳聞提及動向勿搶戲。` : ""}${best ? `本集鎮包之寶輪換「${bestLabel}」，交鋒點名它、勿每集只寫同一件。` : ""}${evolvedLine}${rebirthLine}`;
+return `${state.name}，${identityBrief(state, targetTurn)}，${rootName(state)}綁「${state.systemType}」，${routeText}，${majorRealmName(state.realmIdx)}${gateText}，舞台「${stageFor(state)}」對手「${enemyFor(state)}」，${state.age}歲。${state.rival ? `宿敵「${state.rival.name}」勿換人，未指示出場時最多一句傳聞提及動向勿搶戲。` : ""}${best ? `本集鎮包之寶輪換「${bestLabel}」，交鋒點名它、勿每集只寫同一件。` : ""}${evolvedLine}${rebirthLine}`;
 }
 // 目標集簡報：立威集以新境界寫（突破已成定局），演出集以舊境界九層圓滿寫；
 // 立威集之後的緩衝集（演出集閱讀時預生成，境界尚未結算）同樣以新境界寫，
@@ -3073,7 +3235,7 @@ const targetTurn = override?.targetTurn ?? state.turn + 1;
 // 上集結尾先消毒再餵：舊集殘留的精確層數/舊身份不進新集提示詞，避免模型沿用
 const prompt = `${override?.brief ?? stateBrief(state, targetTurn)}\n上集結尾：${sanitizeIdentityText(sanitizeRealmText((override?.prevStory ?? state.story ?? "尚未開始").slice(-50)), state, targetTurn)}\n${instruction}`;
 const cleanText = (t: string): string =>
-sanitizeBannedLines(sanitizeIdentityText(sanitizeRealmText(t), state, targetTurn), targetTurn);
+sanitizeInternalNumbers(sanitizeBannedLines(sanitizeIdentityText(sanitizeRealmText(t), state, targetTurn), targetTurn));
 const clean = (turn: AiTurn): AiTurn => ({
 ...turn,
 story: cleanText(turn.story),
@@ -3171,7 +3333,23 @@ options: FALLBACK_OPTIONS[state.turn % FALLBACK_OPTIONS.length] ?? FALLBACK_OPTI
 function applyTurn(state: GameState, turn: AiTurn, style?: string, prep?: PrepBonus, plannedDays?: number, rivalAppeared = false, genMs = 0, eventHint = "", seed = ""): string[] {
 // 禁用原句消毒：舊緩衝集/模型殘留「情報有誤」顯示前換成輪換震驚台詞；
 // 立威集突破全場都看見，另攔「情報落後」套路。
-turn = { ...turn, story: sanitizeBannedLines(turn.story, state.turn + 1), systemNotice: sanitizeBannedLines(turn.systemNotice, state.turn + 1) };
+turn = { ...turn, story: sanitizeInternalNumbers(sanitizeBannedLines(turn.story, state.turn + 1)), systemNotice: sanitizeInternalNumbers(sanitizeBannedLines(turn.systemNotice, state.turn + 1)) };
+// 離譜跨檔即時回饋：本集選擇把離譜值衝上離譜/癲狂、但顯示集是舊檔位
+// 預生成的（零等待管線），模板補一句異象讓瘋狂立刻可感，不重跑生成。
+// 連戰/突破集劇情結構固定不插，避免打斷專屬演出。
+const seedAbsTier = (seed.split("|").find((f) => f.startsWith("abs:")) ?? "").slice(4);
+const seedTag = seed.split("|")[5] ?? "";
+if (seedAbsTier && !seedTag.startsWith("arc2:") && !seedTag.startsWith("bt:")) {
+const genRank = ABSURD_TIERS.findIndex((t) => t.name === seedAbsTier);
+const nowTier = absurdTier(state.absurdity);
+if (genRank >= 0 && nowTier.rank > genRank && nowTier.rank >= 3
+&& !turn.story.includes("異象")) {
+const paras = turn.story.split("\n").filter(Boolean);
+paras.splice(Math.max(0, paras.length - 1), 0,
+ABSURD_ESCALATION[(state.turn + 1) % ABSURD_ESCALATION.length] as string);
+turn = { ...turn, story: paras.join("\n") };
+}
+}
 if ((seed.split("|")[5] ?? "") === "bt:stand") {
 turn = { ...turn, story: turn.story.replaceAll("情報落後", "明知突破還敢來") };
 }
@@ -3210,7 +3388,7 @@ const talentBonus = state.inheritedTalent? 0.2: 0;
 const pendingTribBefore = state.pendingTribulation;
 const realmStart = state.realmIdx;
 // 修為節奏（用戶定案 2026-12-25）：煉氣期一集 1-3 層；築基後每集只升 1 層，
-// 機緣才跳階——拍賣奪寶/賭石大漲蓄勢的 pendingLeap、或本集因果造化兌現
+// 機緣才跳階——拍賣奪寶/賭石大漲蓄勢的 pendingLeap 兌現
 // （機緣線索/故人報恩/靠山人情），才放行連破 2-3 層。門檻 240/層，基礎增量
 // 240~300 保證至少破 1 小層；封頂外的修為全數入池蓄勢，機緣集一次釋放。
 // 待渡劫或正站在大境界門口（九層）時不消耗跳階蓄勢，渡後再兌現。
@@ -3218,7 +3396,7 @@ let capLayers = majorOf(realmStart) === 0 ? 3 : 1;
 let leapReason = "";
 if (arcSchedulePlan && !arcSchedulePlan.isFinale) {
 // 連戰鎖境：決戰前境界鎖定第一集的境界，封頂 0 層——修為全入蓄勢池
-// （settle 溢出回存池中），跳階蓄勢/因果造化不消耗，留到決戰一次結算
+// （settle 溢出回存池中），跳階蓄勢不消耗，留到決戰一次結算
 capLayers = 0;
 if (arcSchedulePlan.arc.lockedRealmIdx < 0) arcSchedulePlan.arc.lockedRealmIdx = realmStart;
 } else if (arcSchedulePlan?.isFinale) {
@@ -3233,15 +3411,8 @@ if (state.pendingLeap.reason) leapReason = `${state.pendingLeap.reason}，又逢
 state.pendingLeap = null;
 }
 } else if (majorOf(realmStart) >= 1 && !pendingTribBefore && (realmStart + 1) % LAYERS !== 0) {
-const karmaTagId = seed.split("|")[4] ?? "";
-const karmaTag = karmaTagId
-? state.karmaTags.find((t) => t.id === karmaTagId && t.status === "pending")
-: undefined;
-if (karmaTag && (karmaTag.kind === "fortune" || karmaTag.kind === "gratitude" || karmaTag.kind === "debt")) {
-capLayers = rand(2, 3);
-leapReason = karmaTag.kind === "fortune" ? "機緣線索兌現，造化灌體"
-: karmaTag.kind === "gratitude" ? "故人報恩，靈藥灌體" : "靠山人情兌現，造化灌體";
-} else if (rivalAppeared && Math.random() < 0.12) {
+// 因果造化跳階已隨因果休眠退場；跳階只剩機緣蓄勢（pendingLeap）與宿敵頓悟
+if (rivalAppeared && Math.random() < 0.12) {
 // 宿敵大打臉偶爾頓悟跳階（約每八次打臉一次，與其他機緣合計約每 4-5 集一次跳階）
 capLayers = rand(2, 3);
 leapReason = "宿敵當眾被打臉，你道心通明、當場頓悟";
@@ -3251,7 +3422,7 @@ if (state.pendingLeap.layers > capLayers) {
 capLayers = state.pendingLeap.layers;
 leapReason = state.pendingLeap.reason;
 }
-state.pendingLeap = null; // 蓄勢本集兌現（與因果造化同集取較強者，不疊加）
+state.pendingLeap = null; // 蓄勢本集兌現（與宿敵頓悟同集取較強者，不疊加）
 }
 }
 state.episodeRealmCap = realmStart + capLayers;
@@ -3471,7 +3642,7 @@ const taskNotices = settleTasks(state);
 
 // 緩衝集可能是舊版生成（含精確層數/舊身份），顯示前再消毒一次；新集已消毒、冪等。
 // 情報落後期內舊稱號保留（劇情合理），期滿後換現身份——不清緩衝、零等待。
-state.story = sanitizeIdentityText(sanitizeRealmText(turn.story), state, state.turn);
+state.story = sanitizeInternalNumbers(sanitizeIdentityText(sanitizeRealmText(turn.story), state, state.turn));
 state.systemNotice = breakthrough
 ? leapLine
 ? `【系統】${leapLine}${turn.systemNotice}`
@@ -3482,8 +3653,9 @@ state.systemNotice = arcPlan.isFinale
 ? `【大事件落幕】「${arcPlan.arc.title}」連戰 ${arcPlan.total} 集大獲全勝，蓄勢一次結算！${state.systemNotice}`
 : `【大事件】「${arcPlan.arc.title}」第 ${arcPlan.stage}/${arcPlan.total} 集・${arcPlan.label}——連戰鎖境蓄勢中，更大的敵人壓境！${state.systemNotice}`;
 }
-// 選項由 AI 依本集鉤子具體生成（名稱/爽點/獎勵各異），風格標籤依序賦予做結算；
-// 存檔欄位沿用 risk 存爽點。重複把關在伺服器端，不靠提示詞黑名單。
+// 選項由 AI 依本集鉤子具體生成（名稱/爽點/獎勵各異），風格依生成順序
+// 賦予做結算（正面硬剛/悶聲佈局/反套路），顯示順序伺服器打亂、隱去
+// 風格標籤，玩家憑內容選。存檔欄位沿用 risk 存爽點。
 const OPTION_STYLES = ["莽", "穩", "騷"] as const;
 const seedParts = seed.split("|");
 const seedObj: EpisodeSeed = {
@@ -3491,16 +3663,16 @@ event: seedParts[0] ?? eventType, scene: seedParts[1] ?? "演武場高台",
 opponent: seedParts[2] ?? "對手", thrill: seedParts[3] ?? "一招鎮壓",
 };
 const uniqueOptions = dedupeOptions(turn.options, state, seedObj);
-state.options = uniqueOptions.map((o, i) => {
+state.options = shuffled(uniqueOptions.map((o, i) => {
 const label = o.label.replace(/^[莽穩騷][：:]\s*/, "");
 const style = OPTION_STYLES[i] ?? "莽";
 const risk = o.thrill || "爽點拉滿";
 return {
-label, style, risk,
+label: sanitizeInternalNumbers(label), style, risk,
 rewardHint: o.rewardHint || "好處到手",
-karmaHint: karmaHintFor(label, risk, style),
+karmaHint: "",
 };
-});
+}));
 state.recentOptionLabels = [...state.recentOptionLabels, ...uniqueOptions.map((o) => o.label)].slice(-15);
 // 突破四集弧檢查點：結算後站在九層＝契機已至（N 集劇情照播、選項換突破
 // 方式）；選宗門集/連戰非決戰集順延標記，不搶選項。演出集到站轉立威階段。
@@ -3598,11 +3770,11 @@ state.eventArc.startTurn = state.turn + 3;
 const orthodox = pick(ORTHODOX_SECTS);
 const demon = pick(DEMON_SECTS);
 state.systemNotice = `${state.systemNotice}【機緣降臨】${orthodox}長老與${demon}使者同時找上門，散修前輩也留下秘境寶圖——拜入正派、投身魔修血洗仇家、還是散修獨行，由你選！`;
-state.options = [
-{ label: `投身${demon}，血洗仇家`, style: "莽", risk: "魔道滅仇家", rewardHint: "拜師禮包＋魔威", karmaHint: "🧶 狠辣↑仇家↑・仇家遲早尋仇" },
-{ label: `拜入${orthodox}（正派）`, style: "穩", risk: "正派靠山", rewardHint: "拜師禮包＋功法", karmaHint: "🧶 人情↑威名↑・靠山人情要還" },
-{ label: "散修獨行，闖蕩江湖", style: "騷", risk: "自由撿漏", rewardHint: "秘境寶圖＋靈石", karmaHint: "🧶 機緣↑・線索指向下一場造化" },
-];
+state.options = shuffled([
+{ label: `投身${demon}，血洗仇家`, style: "莽", risk: "魔道滅仇家", rewardHint: "拜師禮包＋魔威", karmaHint: "" },
+{ label: `拜入${orthodox}（正派）`, style: "穩", risk: "正派靠山", rewardHint: "拜師禮包＋功法", karmaHint: "" },
+{ label: "散修獨行，闖蕩江湖", style: "騷", risk: "自由撿漏", rewardHint: "秘境寶圖＋靈石", karmaHint: "" },
+]);
 }
 normalizeEventSchedule(state); // 密度預算：新排程（下一場大事件等）與機緣互斥順延
 syncIdentity(state); // 本集突破/換路線可能升格稱號，情報落後窗口從本集起算
@@ -3774,10 +3946,15 @@ turn: 0, inventory: [], tasks: [],
 pity: 0, totalDraws: 0, faceSlaps: 0, breakthroughs: 0,
 prologue: "", prologueTitle: "", prologueActs: [], openingReady: false, openingGenMs: 0,
 protoAuction: null, protoCollection: [], protoStats: { auctions: 0, auctionWins: 0, stonesPlayed: 0, stoneWins: 0 },
-lastStoneTurn: -1, nextStoneTurn: 3, protoEcho: null, protoLastResult: null,
+lastStoneTurn: -1, nextStoneTurn: 0, protoEcho: null, protoLastResult: null,
 protoContribution: { cult: 0, stones: 0, rep: 0, episodes: 0 },
 identityTitle: "", identityPrevTitle: "", identityChangedTurn: 0,
 karma: { benevolence: 0, enmity: 0, fame: 0, fortune: 0, ruthless: 0 }, karmaTags: [],
+absurdity: 30, absurdityMigrated: true,
+opportunityCycleId: "", opportunityNextKind: "stone",
+opportunityMidKind: "", opportunityAnchorKind: "",
+opportunityMidTurn: 0, opportunityAnchorTurn: 0,
+opportunityMidPlayed: false, opportunityAnchorPlayed: false,
 eventArc: null, arcHistory: [], arcLockMigrated: true, densityMigrated: true, affixMigrated: true,
 evoMaterials: { blood: 0, dragonPearl: 0, spiritShard: 0, daoShard: 0 },
 evoHistory: [], evoEcho: null, evoMigrated: true,
@@ -3800,8 +3977,10 @@ seen.add(t.kind); return t;
 });
 state.rival = makeRival(state, 1);
 syncIdentity(state);
-state.protoAuction = makeAuction(state, 0); // 第一場拍賣提前排程，存錢目標從開局就存在
-state.eventArc = makeArc(state, rand(7, 10)); // 第一場大事件連戰排程（選宗門/拍賣之後）
+state.eventArc = makeArc(state, rand(7, 10)); // 第一場大事件連戰排程
+// 機緣錨定首週期：中段賭石（約第 3-4 集）、大事件前一集拍賣戰前補給
+// （壓軸與門檻開局定案，存錢目標從開局就存在）；選宗門集與錨定錯開
+normalizeEventSchedule(state);
 const prologue = pickPrologue(args.origin, args.name);
 state.prologue = prologue.text;
 state.prologueTitle = prologue.title;
@@ -3820,9 +3999,9 @@ const openingScene = state.route === "未定"
 : "宗門眾人面前系統覺醒，當場小打臉立威";
 const seed = drawSeed(state);
 const ai = await aiAdvance(ctx, state,
-`第一集緊接序章低谷：${openingScene}。「${state.systemType}」覺醒發新手禮包（一句帶過，勿羅列道具）。${state.rebirthCount > 0 ? (state.rebirthMode === "newlife" ? `主角第${state.rebirthCount + 1}世轉世新人生，帶前世記憶，名字沿用未改。` : `主角第${state.rebirthCount + 1}世原身重生，先知先覺，宿敵同一人。`) : ""}${rivalInstruction(state, true)}${seedText(seed)}`,
+`第一集緊接序章低谷：${openingScene}。「${state.systemType}」覺醒發新手禮包（一句帶過，勿羅列道具）。${state.rebirthCount > 0 ? (state.rebirthMode === "newlife" ? `主角第${state.rebirthCount + 1}世轉世新人生，帶前世記憶，名字沿用未改。` : `主角第${state.rebirthCount + 1}世原身重生，先知先覺，宿敵同一人。`) : ""}${rivalInstruction(state, true)}${seedText(seed)}${absurdityLine(state)}`,
 { brief: stateBrief(state), prevStory: state.prologue });
-const notices = applyTurn(state, ai.turn, undefined, undefined, rand(3, 14), true, ai.elapsedMs, "", seedLabel(seed));
+const notices = applyTurn(state, ai.turn, undefined, undefined, rand(3, 14), true, ai.elapsedMs, "", `${seedLabel(seed)}|||abs:${absurdTier(state.absurdity).name}`);
 state.openingReady = true;
 state.openingGenMs = ai.elapsedMs;
 await saveState(ctx, state);
@@ -3917,7 +4096,7 @@ return { state, elapsedMs: r.elapsedMs, usedFallback: r.usedFallback, notices: r
 }),
 
 chooseOption: defineAction({
-description: "選擇本集具體選項推進下一集（收斂式單預生成：命中背景預生成主線，三選項殊途同歸，選擇改獎勵結算與開頭句）；契機集選項為突破方式（當場渡劫/閉關衝關只記方式進突破演出集、全程舊境界，演出集讀完推進時才引動考驗升境界，壓制蓄勢連破順延一集），可帶戰前準備道具附加條件。",
+description: "選擇本集具體選項推進下一集（收斂式單預生成：命中背景預生成主線，三選項殊途同歸、隱標籤打亂，選擇改獎勵結算、開頭句與隱藏離譜值）；契機集選項為突破方式（當場渡劫/閉關衝關只記方式進突破演出集、全程舊境界，演出集讀完推進時才引動考驗升境界，壓制蓄勢連破順延一集），可帶戰前準備道具附加條件。",
 request: z.object({
 index: z.number().int().min(0).max(2),
 prepItemIds: z.array(z.string()).max(3).default([]),
@@ -4080,6 +4259,9 @@ extraNotices.push(btMethod === "instant"
 ? `⚡ ${btMethodLabel(btMethod, btArcChoice.kind)}：先接招、戰中破境`
 : `🧘 先接招後閉關衝關：歲月跳躍，根基最穩`);
 }
+// 離譜值結算：本集選擇先衰減再加（莽+8/騷+22/穩-12），影響之後生成
+// 檔位；顯示集跨檔衝上離譜/癲狂時 applyTurn 模板補異象即時回饋。
+updateAbsurdity(state, option.style);
 // 收斂式命中：背景已推演好下一集單一主線，直接結算（等待≈0）；
 // 莽/穩/騷不進劇情生成，只改獎勵結算，開頭風格句由前端模板插入。
 // 附加道具在預生成時未知，效果一句模板插入鉤子段之前（道具本就一句帶過）。
@@ -4098,7 +4280,7 @@ const pregenHit = Boolean(cached) || btMethod === "suppress";
 let ai: { turn: AiTurn; elapsedMs: number; usedFallback: boolean };
 let episodeSeed = "";
 // 道具只在交鋒中自然點名一件關鍵道具，其餘效果在結算區顯示，不寫清單句
-const keyItem = prepLabels[0] ?? "";
+const keyItem = (prepLabels[0] ?? "").replace(/\+\d+$/, ""); // 道具等級是內部數值，劇情只點名不寫 +N
 if (btMethod === "suppress" && btArcChoice) {
 // 壓制集模板即時出集，不吃演出集——但演出集獨立緩衝槽保留不丟棄
 // （舊版在此清掉 pregen/pregen2，每壓制一次演出集就重生一次，連壓三層
@@ -4335,7 +4517,7 @@ const pendingTrib = state.pendingTribulation;
 // 突破演出/立威集專屬 prompt 已承接（立威禁用情報落後），不疊通用餘威句
 const tribulationText = btTagNext ? ""
 : pendingTrib
-? `開頭承接渡劫餘威：主角剛以必勝之姿通過${pendingTrib.kind}、突破至${pendingTrib.targetRealm}，消息早已傳開、威壓全場；${pickBy(POST_BREAKTHROUGH_REACTIONS, state.turn + 1)}。再接選擇。`
+? `開頭承接渡劫餘威：主角剛以必勝之姿通過${pendingTrib.kind}、突破至${majorRealmName(pendingTrib.toRealmIdx)}，消息早已傳開、威壓全場；${pickBy(POST_BREAKTHROUGH_REACTIONS, state.turn + 1)}。再接選擇。`
 : state.lastTribulation && !state.lastTribulation.injected
 ? `開頭承接渡劫餘威（${majorRealmName(state.realmIdx)}威壓全場，仇家明知突破不敢低估、只敢嘴硬試探），再接選擇。` : "";
 let routeInstruction = "";
@@ -4910,7 +5092,7 @@ return { state, message: args.enabled ? "💊 自動服用已開啟：抽到或�
 }),
 
 settleAuction: defineAction({
-description: "拍賣會競拍結算：劇情觸發——推進到排程集（連戰期間順延至決戰後）時先進競拍、背後同時生成劇情，競拍結束接劇情（未到集數不可結算，錯過補拍不消失），得標扣靈石得壓軸被動寶物，搶奪半效，放棄得安慰獎；結算注入下一集劇情。",
+description: "拍賣會競拍結算：劇情觸發——錨定排程（週期中段或大事件前一集戰前補給，與賭石輪流）推進到該集先進競拍、背後同時生成劇情，競拍結束接劇情（未到集數不可結算，錯過補拍不消失），得標扣靈石得壓軸被動寶物，搶奪半效，放棄得安慰獎；結算注入下一集劇情，下一場依錨定排程指派。",
 request: z.object({
 result: z.enum(["win", "rob", "fold"]),
 finalPrice: z.number().int().min(0).max(100000000).default(0),
@@ -4923,9 +5105,10 @@ if (state.status !== "playing") throw new Error("本局已結束");
 // 連戰互斥：連戰期間不進拍賣會，順延到決戰後（排程器已錯開，此為舊存檔/直呼守衛）
 const auctionArcWin = arcWindow(state);
 if (auctionArcWin && state.turn >= auctionArcWin.start && state.turn <= auctionArcWin.finale) {
-throw new Error(`⚔️ 連戰中（「${state.eventArc?.title}」至第 ${auctionArcWin.finale} 集決戰）：拍賣會順延至決戰後第 ${auctionArcWin.finale + 4} 集，專心連戰`);
+throw new Error(`⚔️ 連戰中（「${state.eventArc?.title}」至第 ${auctionArcWin.finale} 集決戰）：拍賣會錯過補拍不消失，決戰後推進再進場，專心連戰`);
 }
-const auction = state.protoAuction ?? makeAuction(state, state.turn);
+if (!state.protoAuction) throw new Error("拍賣會尚未排程——機緣錨定指派後，推進到該集會自動進場競拍");
+const auction = state.protoAuction;
 // 依集數開拍：未到排程集數不可提前進場（先推進劇情存錢）；錯過排程不消失，補拍場照常競拍
 if (state.turn < auction.eventTurn) {
 throw new Error(`拍賣會第 ${auction.eventTurn} 集開拍，還差 ${auction.eventTurn - state.turn} 集——推進到該集會自動進場競拍，先存錢，壓軸「${auction.itemName}」約需 💎 ${auction.threshold}`);
@@ -4968,14 +5151,18 @@ const auctionLeap = args.result !== "fold"
 ? grantLeap(state, `${args.result === "win" ? "拍下" : "搶下"}「${auction.itemName}」`)
 : null;
 if (auctionLeap) message += `。${auctionLeap}`;
-state.protoAuction = makeAuction(state, state.turn);
-normalizeEventSchedule(state); // 下一場撞連戰/其他機緣就順延錯開
-message += "。拍賣會散場，眾人議論紛紛";
+markOpportunityPlayed(state, "auction", auction.eventTurn);
+state.protoAuction = null; // 下一場拍賣待錨定排程指派（下週期同槽位）
+normalizeEventSchedule(state);
+const nextAuction = state.protoAuction as GameState["protoAuction"];
+message += nextAuction
+? `。拍賣會散場，眾人議論紛紛——下一場拍賣第 ${nextAuction.eventTurn} 集，壓軸「${nextAuction.itemName}」約需 💎 ${nextAuction.threshold}，先存錢`
+: "。拍賣會散場，眾人議論紛紛——下一場機緣依大事件週期錨定，戰前補給不會缺席";
 // 結算注入下一集劇情＋前後對照存檔（機緣頁/劇情頁可見效果）
 state.protoEcho = {
 kind: "拍賣會",
 text: (args.result === "win"
-? `你在拍賣會以 💎 ${args.finalPrice} 當眾拍下「${auction.itemName}」，壓「${rivalName}」一頭`
+? `你在拍賣會豪擲千金當眾拍下「${auction.itemName}」，壓「${rivalName}」一頭`
 : args.result === "rob"
 ? `你在拍賣會當場搶下「${auction.itemName}」，「${rivalName}」氣得跳腳放話報復`
 : `「${rivalName}」在拍賣會拍下「${auction.itemName}」得意洋洋，你放話下次壓回來`)
@@ -5000,7 +5187,7 @@ return { state, message: [message, ...notices].join("；"), itemLabel, debut };
 }),
 
 settleStone: defineAction({
-description: "賭石三段切結算：劇情觸發——推進到坊市集（約每 4-5 集，連戰期間順延至決戰後）時先進賭石攤、背後同時生成劇情，切完接劇情；選石線索與開窗見色影響機率，停手穩拿出價、全切才出被動寶物；結算注入下一集劇情並排下次坊市集。",
+description: "賭石三段切結算：劇情觸發——錨定排程（週期中段或大事件前一集戰前補給，與拍賣輪流）推進到坊市集先進賭石攤、背後同時生成劇情，切完接劇情；選石線索與開窗見色影響機率，停手穩拿出價、全切才出被動寶物；結算注入下一集劇情，下一場依錨定排程指派。",
 request: z.object({
 tier: z.number().int().min(0).max(2),
 // 選石線索淨分（松花/蟒帶/霧層為正，裂紋/粗糙為負），伺服器夾限防灌水
@@ -5023,13 +5210,16 @@ if (state.status !== "playing") throw new Error("本局已結束");
 // 連戰互斥：連戰期間不進賭石攤，順延到決戰後
 const stoneArcWin = arcWindow(state);
 if (stoneArcWin && state.turn >= stoneArcWin.start && state.turn <= stoneArcWin.finale) {
-throw new Error(`⚔️ 連戰中（「${state.eventArc?.title}」至第 ${stoneArcWin.finale} 集決戰）：坊市賭石順延至決戰後第 ${stoneArcWin.finale + 2} 集，專心連戰`);
+throw new Error(`⚔️ 連戰中（「${state.eventArc?.title}」至第 ${stoneArcWin.finale} 集決戰）：坊市賭石錯過補切不消失，決戰後推進再進攤，專心連戰`);
 }
 const scale = 1 + majorOf(state.realmIdx);
 const cost = ([200, 600, 1500][args.tier] ?? 200) * scale;
 if (state.spiritStones < cost) throw new Error(`靈石不足，買這塊原石需要 💎 ${cost}`);
-// 坊市集排程守衛：未到坊市集不可提前切石（錯過不消失，之後推進補切）
-if (state.nextStoneTurn > 0 && state.turn < state.nextStoneTurn) {
+// 坊市集排程守衛：未排程/未到坊市集不可提前切石（錯過不消失，之後推進補切）
+if (state.nextStoneTurn === 0) {
+throw new Error(`坊市賭石尚未排程——機緣錨定指派後，推進到該集會自動進賭石攤`);
+}
+if (state.turn < state.nextStoneTurn) {
 throw new Error(`坊市集還沒到——推進劇情，路過坊市時會自動進賭石攤`);
 }
 if (state.lastStoneTurn === state.turn) {
@@ -5128,8 +5318,8 @@ kind: "賭石",
 text: (outcome === "treasure"
 ? `你在賭石攤全切到底，切出「${debut?.name ?? "賭石限定寶物"}」，全場倒吸一口涼氣`
 : outcome === "stones"
-? `你在賭石攤切石淨賺 💎 ${stonesDelta}，圍觀商人搶著跟你攀關係`
-: `你在賭石攤切石淨虧 💎 ${-stonesDelta}，攤主笑得合不攏嘴，你放話下塊見真章`)
+? `你在賭石攤切石大漲，圍觀商人搶著跟你攀關係`
+: `你在賭石攤切石開垮，攤主笑得合不攏嘴，你放話下塊見真章`)
 + (stoneLeap ? "，靈髓灌體，修為隱隱鬆動" : ""),
 createdTurn: state.turn, injected: false,
 };
@@ -5142,9 +5332,12 @@ beforePower, afterPower: powerOf(state),
 passiveLabel: debut ? `${debut.passiveLabel}・永久生效` : "",
 turn: state.turn,
 };
-state.nextStoneTurn = state.turn + rand(4, 5); // 密度預算：坊市約每 4-5 集（舊版 3-4 太密）
-normalizeEventSchedule(state); // 撞連戰/其他機緣順延錯開
-message += "。賭石攤收攤，圍觀者還在議論";
+markOpportunityPlayed(state, "stone", state.nextStoneTurn);
+state.nextStoneTurn = 0; // 下一場賭石待錨定排程指派（下週期同槽位）
+normalizeEventSchedule(state);
+message += state.nextStoneTurn > 0
+? `。賭石攤收攤，圍觀者還在議論——下次坊市第 ${state.nextStoneTurn} 集`
+: "。賭石攤收攤，圍觀者還在議論——下一場機緣依大事件週期錨定，戰前補給不會缺席";
 const notices = settleTasks(state);
 checkAchievements(state);
 await saveState(ctx, state);
@@ -5313,7 +5506,7 @@ return { state, message: `🌈 繼續${majorOf(state.realmIdx) >= 15 ? "天道�
 }
 // 重生兩選項（用戶定案 2026-12-25）：名字沿用不重取（伺服器永遠用存檔名，
 // 請求不收名字）；共同繼承被動寶物（含進化形態/半效）/進化材料/稱號/靈根
-// 階級/成就，境界/背包/靈石/現有券/任務因果重置，券獎勵隨撐到的境界遞增。
+// 階級/成就，境界/背包/靈石/現有券/任務重置，券獎勵隨撐到的境界遞增。
 const mode = args.mode;
 let nextOrigin: string;
 let nextSystem: string;
