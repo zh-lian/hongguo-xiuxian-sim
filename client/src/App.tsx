@@ -14,6 +14,15 @@ const ORIGINS = [
   "聚寶盆小販", "重生歸來的廢柴少主", "被逐出師門的煉丹學徒", "山村獵戶之子", "魔修遺孤",
 ] as const;
 const SYSTEMS = ["抽獎系統", "任務系統", "簽到系統", "複製系統", "打臉系統", "躺平系統"] as const;
+// 二週目專屬池（與 server 同步）：重生「新人生」混池＝原池＋專屬各 3，標二週目徽章；
+// 一週目開局抽不到選不到。重生兩選項：原身重生（同背景同系統同宿敵）/新人生，名字沿用不重取。
+const NGPLUS_ORIGINS = ["轉世仙尊", "天道棄子", "輪迴者"] as const;
+const NGPLUS_SYSTEMS = ["因果系統", "前世系統", "輪迴系統"] as const;
+const ALL_ORIGINS = [...ORIGINS, ...NGPLUS_ORIGINS] as const;
+const ALL_SYSTEMS = [...SYSTEMS, ...NGPLUS_SYSTEMS] as const;
+const isNgPlusOrigin = (o: string) => (NGPLUS_ORIGINS as readonly string[]).includes(o);
+const isNgPlusSystem = (sys: string) => (NGPLUS_SYSTEMS as readonly string[]).includes(sys);
+type RebirthMode = "original" | "newlife";
 const REALMS = ["煉氣", "築基", "金丹", "元嬰", "化神", "煉虛", "合體", "大乘", "渡劫",
   "真仙", "金仙", "太乙", "大羅", "準聖", "聖人", "天道"]; // 渡劫後仙界篇，天道後重天無限疊
 const LAYERS = 9;
@@ -35,6 +44,9 @@ const ORIGIN_DESC: Record<string, string> = {
   "山村獵戶之子": "從小跟野獸搏鬥，筋骨強健，沒見過世面。（氣血上限 130）",
   "村莊少年": "村裡被村霸地主欺負的普通少年，先在村莊打臉，機緣到再選宗門。（氣運 +5，靈石 +100）",
   "魔修遺孤": "魔道大能之後，正派追殺上門，開局即魔修路線。（氣運 +10，魔威 30）",
+  "轉世仙尊": "前世登臨絕巔的仙尊，轉世成廢柴少年被退婚，仙尊記憶甦醒。（氣運 +20，聲望 +10）",
+  "天道棄子": "命格有缺被天道標記，宗門逐出、散修獨行，偏要逆天而修。（氣運 +5，靈石 +300）",
+  "輪迴者": "九世輪迴記憶疊加，這一世身分被冒牌貨頂替，提前醒了。（氣運 +15，靈石 +200）",
 };
 const SYSTEM_DESC: Record<string, string> = {
   "抽獎系統": "抽卡八折，開局送 5 張抽卡券。歐皇專屬。",
@@ -43,6 +55,9 @@ const SYSTEM_DESC: Record<string, string> = {
   "複製系統": "獲得物品時有機率複製一份，抽卡也有機會。",
   "打臉系統": "打臉成功額外獎勵聲望與靈石，越打越富。",
   "躺平系統": "每集自動修煉 +8 並回復氣血，躺著也能升級。",
+  "因果系統": "每集因果結算氣運 +2、聲望 +10；打臉時因果報應，聲望靈石再加碼。",
+  "前世系統": "前世記憶先知先覺，每集撿漏修為 +40、靈石 +60。",
+  "輪迴系統": "輪迴之力滋養，每集氣血 +20、氣運 +2、修為 +15。",
 };
 
 const RARITY_STYLE: Record<string, { text: string; border: string; bg: string }> = {
@@ -92,6 +107,19 @@ function realmName(idx: number): string {
 }
 const majorOf = (idx: number) => Math.floor(idx / LAYERS);
 
+// 重生繼承（與 server 同步）：成仙（真仙 major>=9）後隨時可重生，紀錄頁常駐
+// 入口＋繼承預覽；里程碑（真仙/大羅/聖人/天道）彈窗提醒一次可關閉，關閉不
+// 是錯過。券獎勵真仙 +10 起、每多撐一個大境界 +5，預覽即時算再撐一境多多少。
+const REBIRTH_MIN_MAJOR = 9;
+const rebirthTicketBonus = (major: number) => 10 + Math.max(0, major - REBIRTH_MIN_MAJOR) * 5;
+// 開局資源（與 server createInitialState 同步，預覽對帳用）
+const rebirthStartTickets = (systemType: string) => (systemType === "抽獎系統" ? 5 : 2);
+const ORIGIN_START_STONES: Record<string, number> = {
+  "退婚贅婿": 300, "聚寶盆小販": 800, "被逐出師門的煉丹學徒": 200, "村莊少年": 100, "魔修遺孤": 200,
+  "天道棄子": 300, "輪迴者": 200,
+};
+const rebirthStartStones = (origin: string) => 500 + (ORIGIN_START_STONES[origin] ?? 0);
+
 const ROOT_TIERS = [
   { name: "雜靈根", mult: 1, need: 3 },
   { name: "真靈根", mult: 1.3, need: 5 },
@@ -108,10 +136,153 @@ const isBroken = (i: Item) => isDurableType(i.type) && i.maxDurability > 0 && i.
 const isUniqueItem = (i: Item) => i.rarity === "仙品" || i.rarity === "神品" || i.type === "體質";
 // 成長屬性：遞減成長、封頂 +10（與 server 同步）。倍率上限約 x2.71 < 品級階梯 x4，
 // 低一品級滿成長永遠追不上高一品級 +0（寶品滿級 217 < 仙品+0 320 < 神品+0 1280）
+// 覺醒詞綴戰力單件夾 +36%（與 server 同步）：仙滿級+滿詞綴 1181 < 神+0 1280，不破階梯
 const MAX_ITEM_LEVEL = 10;
-const effPower = (i: Item) =>
-  Math.round(i.power * (1 + 2.2 * (1 - Math.pow(0.86, Math.min(Math.max(i.level, 0), MAX_ITEM_LEVEL)))));
-const displayName = (i: Item) => `${i.name}${i.level > 0 ? ` +${i.level}${i.level >= MAX_ITEM_LEVEL ? "・滿級" : ""}` : ""}`;
+const affixPowerPct = (i: Item) =>
+  Math.min(36, i.affixes.filter((a) => a.kind === "power").reduce((s, a) => s + a.value, 0));
+// 進化戰力倍率 x1.15/x1.32，非神品硬夾高一品級之下不破階梯（與 server 同步）
+const EVO_POWER_MULT = [1, 1.15, 1.32] as const;
+const EVO_POWER_CAP: Record<string, number> = { "凡品": 19, "靈品": 79, "寶品": 319, "仙品": 1279 };
+const effPower = (i: Item) => {
+  const raw = Math.round(i.power * (1 + 2.2 * (1 - Math.pow(0.86, Math.min(Math.max(i.level, 0), MAX_ITEM_LEVEL))))
+    * (1 + affixPowerPct(i) / 100)
+    * (EVO_POWER_MULT[Math.min(Math.max(i.evoStage ?? 0, 0), 2)] ?? 1));
+  const cap = EVO_POWER_CAP[i.rarity];
+  return cap === undefined ? raw : Math.min(raw, cap);
+};
+type Affix = Item["affixes"][number];
+const AFFIX_SCHOOL_STYLE: Record<string, string> = {
+  "破軍": "#ff9a8a", "玄武": "#93c5fd", "青囊": "#4ade80",
+  "聚寶": "#ffd75e", "威名": "#e8b64c", "天機": "#c084fc",
+};
+function affixEffectText(a: Affix): string {
+  if (a.kind === "power") return `戰力 +${a.value}%`;
+  if (a.kind === "cult") return `修為收益 +${a.value}%`;
+  if (a.kind === "stones") return `靈石收益 +${a.value}%`;
+  if (a.kind === "rep") return `聲望收益 +${a.value}%`;
+  if (a.kind === "luck") return `每集氣運 +${a.value}`;
+  return `耐久上限 +${a.value}`;
+}
+const rerollAffixPrice = (state: GameState, i: Item) =>
+  (({ "寶品": 300, "仙品": 800, "神品": 2000 } as Record<string, number>)[i.rarity] ?? 300)
+  * (1 + majorOf(state.realmIdx));
+
+// ---------- 神器/靈寵進化路線（與 server EVO_CHAINS 同步：形態名/材料/加成） ----------
+// 材料只由大事件決戰掉落；一階耗 1 件主材料，二階主材料＋核心（靈寵龍珠）。
+type EvoMaterialKind = "blood" | "dragonPearl" | "spiritShard" | "daoShard";
+const EVO_MATERIALS: Record<EvoMaterialKind, { label: string; icon: string; desc: string }> = {
+  blood: { label: "神獸精血", icon: "🩸", desc: "靈寵吞服進化" },
+  dragonPearl: { label: "龍珠", icon: "🔮", desc: "神獸二段進化核心" },
+  spiritShard: { label: "器靈碎片", icon: "✦", desc: "法寶器靈甦醒" },
+  daoShard: { label: "道韻碎片", icon: "☯", desc: "功法補全傳承" },
+};
+interface EvoChainClient {
+  icon: string; material: EvoMaterialKind;
+  bonusKind: "cult" | "stones" | "rep" | "luck"; bonusPerStage: number;
+  forms: [string, string, string];
+}
+const EVO_CHAINS: Record<string, EvoChainClient> = {
+  "雷紋豹": { icon: "🐆", material: "blood", bonusKind: "rep", bonusPerStage: 4, forms: ["雷紋豹", "紫電豹王", "九霄雷豹皇"] },
+  "青鸞幼鳥": { icon: "🦚", material: "blood", bonusKind: "luck", bonusPerStage: 1, forms: ["青鸞幼鳥", "青鸞", "上古青鸞"] },
+  "麒麟幼獸": { icon: "🦄", material: "blood", bonusKind: "luck", bonusPerStage: 1, forms: ["麒麟幼獸", "瑞麒麟", "始麒麟"] },
+  "祖龍幼崽": { icon: "🐉", material: "blood", bonusKind: "rep", bonusPerStage: 5, forms: ["祖龍幼崽", "真龍", "祖龍"] },
+  "紫金葫蘆": { icon: "🏺", material: "spiritShard", bonusKind: "luck", bonusPerStage: 1, forms: ["紫金葫蘆", "紫金仙葫", "斬仙葫蘆"] },
+  "聚寶盆（仿）": { icon: "🪙", material: "spiritShard", bonusKind: "stones", bonusPerStage: 4, forms: ["聚寶盆（仿）", "小聚寶盆", "萬寶聚寶盆"] },
+  "聚寶盆": { icon: "🪙", material: "spiritShard", bonusKind: "stones", bonusPerStage: 5, forms: ["聚寶盆", "聚寶金盆", "聚寶神盆"] },
+  "誅仙劍胚": { icon: "🗡️", material: "spiritShard", bonusKind: "rep", bonusPerStage: 5, forms: ["誅仙劍胚", "誅仙劍", "誅仙劍陣"] },
+  "山河社稷圖": { icon: "🗺️", material: "spiritShard", bonusKind: "cult", bonusPerStage: 5, forms: ["山河社稷圖", "山河社稷界", "洪荒山河圖"] },
+  "東皇鐘": { icon: "🔔", material: "spiritShard", bonusKind: "rep", bonusPerStage: 5, forms: ["東皇鐘", "東皇古鐘", "混沌東皇鐘"] },
+  "造化玉碟碎片": { icon: "💠", material: "spiritShard", bonusKind: "cult", bonusPerStage: 5, forms: ["造化玉碟碎片", "造化玉碟（殘）", "造化玉碟"] },
+  "無主秘境寶圖": { icon: "🧭", material: "spiritShard", bonusKind: "luck", bonusPerStage: 1, forms: ["無主秘境寶圖", "上古秘境圖", "混沌秘境圖"] },
+  "九轉玄功殘篇": { icon: "☯", material: "daoShard", bonusKind: "cult", bonusPerStage: 4, forms: ["九轉玄功殘篇", "九轉玄功", "盤古真身訣"] },
+  "大衍神訣": { icon: "🔮", material: "daoShard", bonusKind: "cult", bonusPerStage: 4, forms: ["大衍神訣", "大衍神訣・大成", "大衍天機訣"] },
+  "太上忘情錄": { icon: "📜", material: "daoShard", bonusKind: "cult", bonusPerStage: 5, forms: ["太上忘情錄", "太上忘情錄・真解", "太上道祖真經"] },
+  "盤古開天訣": { icon: "🪓", material: "daoShard", bonusKind: "cult", bonusPerStage: 5, forms: ["盤古開天訣", "盤古開天訣・真解", "開天闢地訣"] },
+  "血魔噬天訣": { icon: "🩸", material: "daoShard", bonusKind: "rep", bonusPerStage: 4, forms: ["血魔噬天訣", "血魔噬天訣・大成", "噬天魔功"] },
+  "萬寶樓玲瓏塔": { icon: "🗼", material: "spiritShard", bonusKind: "rep", bonusPerStage: 0, forms: ["萬寶樓玲瓏塔", "玲瓏寶塔", "萬寶玲瓏仙塔"] },
+  "天機競拍令": { icon: "🪙", material: "spiritShard", bonusKind: "luck", bonusPerStage: 0, forms: ["天機競拍令", "天機令", "天機神令"] },
+  "落錘定音鼓": { icon: "🥁", material: "spiritShard", bonusKind: "rep", bonusPerStage: 0, forms: ["落錘定音鼓", "定音戰鼓", "落錘定音神鼓"] },
+  "聚寶金蟾": { icon: "🐸", material: "blood", bonusKind: "stones", bonusPerStage: 0, forms: ["聚寶金蟾", "聚寶金蟾王", "招財神蟾"] },
+  "乾坤拍賣槌": { icon: "🔨", material: "spiritShard", bonusKind: "rep", bonusPerStage: 0, forms: ["乾坤拍賣槌", "乾坤定價槌", "乾坤神槌"] },
+  "帝王綠靈髓": { icon: "💚", material: "spiritShard", bonusKind: "cult", bonusPerStage: 0, forms: ["帝王綠靈髓", "帝王綠玉髓", "帝王綠神髓"] },
+  "血玉髓心": { icon: "❤️", material: "spiritShard", bonusKind: "rep", bonusPerStage: 0, forms: ["血玉髓心", "血玉靈心", "血玉神心"] },
+  "紫羅蘭玉魄": { icon: "💜", material: "daoShard", bonusKind: "cult", bonusPerStage: 0, forms: ["紫羅蘭玉魄", "紫羅蘭玉魂", "紫氣玉魄神訣"] },
+  "龍石種翡翠心": { icon: "🐉", material: "spiritShard", bonusKind: "stones", bonusPerStage: 0, forms: ["龍石種翡翠心", "龍石翡翠心", "龍石神翡翠心"] },
+};
+function evoChainFor(baseName: string): EvoChainClient | null {
+  const hit = EVO_CHAINS[baseName];
+  if (hit) return hit;
+  if (baseName.endsWith("鎮派功法")) {
+    const sect = baseName.slice(0, -4);
+    return { icon: "🏯", material: "daoShard", bonusKind: "cult", bonusPerStage: 4,
+      forms: [baseName, `${sect}鎮派真訣`, `${sect}開派祖師真傳`] };
+  }
+  return null;
+}
+const evoStageOf = (i: { evoStage?: number }) => Math.min(Math.max(Math.round(i.evoStage ?? 0), 0), 2);
+const evoEligibleItem = (i: Item) =>
+  isDurableType(i.type) && (i.rarity === "寶品" || i.rarity === "仙品" || i.rarity === "神品")
+  && evoChainFor(i.baseName || i.name) !== null;
+function evoCost(chain: EvoChainClient, stage: number): { kind: EvoMaterialKind; count: number }[] {
+  if (stage >= 2) return [];
+  if (stage === 0) return [{ kind: chain.material, count: 1 }];
+  return chain.material === "blood"
+    ? [{ kind: "blood", count: 1 }, { kind: "dragonPearl", count: 1 }]
+    : [{ kind: chain.material, count: 2 }];
+}
+const evoCostLabel = (cost: { kind: EvoMaterialKind; count: number }[]) =>
+  cost.map((c) => `${EVO_MATERIALS[c.kind].icon}${EVO_MATERIALS[c.kind].label} x${c.count}`).join("＋");
+const evoAffordable = (state: GameState, chain: EvoChainClient, stage: number) =>
+  evoCost(chain, stage).every((c) => state.evoMaterials[c.kind] >= c.count);
+function evoBonusLabel(chain: EvoChainClient, stage: number): string {
+  if (stage <= 0) return "";
+  const v = chain.bonusPerStage * stage;
+  if (v <= 0) return `被動值 +${stage * 25}%`;
+  if (chain.bonusKind === "luck") return `每集氣運 +${v}`;
+  const label = chain.bonusKind === "cult" ? "修為收益" : chain.bonusKind === "stones" ? "靈石收益" : "聲望收益";
+  return `${label} +${v}%`;
+}
+// 已備齊材料可進化者（劇情頁橫幅/背包提醒用）
+function readyEvolutions(state: GameState): { label: string; next: string; where: string }[] {
+  const out: { label: string; next: string; where: string }[] = [];
+  for (const item of state.inventory) {
+    if (!evoEligibleItem(item)) continue;
+    const chain = evoChainFor(item.baseName || item.name) as EvoChainClient;
+    const stage = evoStageOf(item);
+    if (stage < 2 && evoAffordable(state, chain, stage)) {
+      out.push({ label: item.name, next: chain.forms[stage + 1] ?? "", where: "背包" });
+    }
+  }
+  for (const entry of state.protoCollection) {
+    const chain = evoChainFor(entry.name);
+    const stage = evoStageOf(entry);
+    if (chain && stage < 2 && evoAffordable(state, chain, stage)) {
+      out.push({ label: chain.forms[stage] ?? entry.name, next: chain.forms[stage + 1] ?? "", where: "紀錄頁寶物牆" });
+    }
+  }
+  return out;
+}
+type EvolutionResult = ApiResponse<typeof api, "evolveItem">["evolution"];
+
+function AffixChips({ item, compact }: { item: Item; compact?: boolean }) {
+  if (!item.affixes.length) return null;
+  return (
+    <span className="mt-1.5 flex flex-wrap gap-1" aria-label={`${item.name}覺醒詞綴`}>
+      {item.affixes.map((a) => (
+        <span key={a.id}
+          className={`rounded-md border px-1.5 py-0.5 font-bold ${compact ? "text-[10px]" : "text-[11px]"}`}
+          style={{
+            color: AFFIX_SCHOOL_STYLE[a.school] ?? "#ffd75e",
+            borderColor: `${AFFIX_SCHOOL_STYLE[a.school] ?? "#ffd75e"}88`,
+            background: "rgba(0,0,0,0.35)",
+          }}>
+          ✦ {a.label}・{affixEffectText(a)}
+        </span>
+      ))}
+    </span>
+  );
+}
+const displayName = (i: Item) => `${i.name}${evoStageOf(i) > 0 ? `・進化${evoStageOf(i)}階` : ""}${i.level > 0 ? ` +${i.level}${i.level >= MAX_ITEM_LEVEL ? "・滿級" : ""}` : ""}`;
 const REPAIR_COST: Record<string, number> = { "凡品": 5, "靈品": 10, "寶品": 30, "仙品": 80, "神品": 200 };
 const repairCostOf = (state: GameState, i: Item) =>
   Math.max(0, i.maxDurability - i.durability) * (REPAIR_COST[i.rarity] ?? 30) * (1 + majorOf(state.realmIdx));
@@ -149,13 +320,13 @@ const EXCLUSIVE_CATALOG = [
   { name: "龍石種翡翠心", kind: "stones", value: 10, rarity: "仙品", source: "賭石限定", passiveLabel: "靈石收益 +10%", powerPct: 0, icon: "🐉" },
 ] as const;
 const passivePowerPct = (state: GameState) => state.protoCollection.reduce((sum, e) =>
-  sum + (EXCLUSIVE_CATALOG.find((c) => c.name === e.name)?.powerPct ?? 0) * e.strength, 0);
+  sum + (EXCLUSIVE_CATALOG.find((c) => c.name === e.name)?.powerPct ?? 0) * e.strength * (1 + 0.25 * evoStageOf(e)), 0);
 // 被動總覽（與 server passiveTotals 同步）：機緣頁/狀態面板顯示貢獻，不再玩完無感
 function passiveTotalsClient(state: GameState) {
   const totals = { power: 0, cult: 0, stones: 0, rep: 0, pity: 0 };
   for (const e of state.protoCollection) {
     const def = EXCLUSIVE_CATALOG.find((c) => c.name === e.name);
-    if (def) totals[def.kind] += def.value * e.strength;
+    if (def) totals[def.kind] += def.value * e.strength * (1 + 0.25 * evoStageOf(e));
   }
   return totals;
 }
@@ -242,6 +413,7 @@ export function App() {
   const [prepDrawnNames, setPrepDrawnNames] = useState<string[]>([]);
   const [lastElapsed, setLastElapsed] = useState<number | null>(null);
   const [tribResult, setTribResult] = useState<ApiResponse<typeof api, "resolveTribulation">["result"] | null>(null);
+  const [evolutionResult, setEvolutionResult] = useState<EvolutionResult | null>(null);
   const [breakthroughAnim, setBreakthroughAnim] = useState<{ realmIdx: number; layers: number } | null>(null);
   const prevRealmRef = useRef<number | null>(null);
   // 收斂式單預生成：劇情一顯示就在背景推演下一集單一主線，推進時直接命中
@@ -364,6 +536,17 @@ export function App() {
     onSuccess: (r) => { setState(r.state); showToast(r.message); },
     onError: onErr,
   });
+  const rerollAffix = useMutation({
+    mutationFn: (args: { itemId: string; affixIndex: number }) => api.rerollAffix(args),
+    onSuccess: (r) => { setState(r.state); showToast(r.message); sfx.reveal(); },
+    onError: onErr,
+  });
+  const evolve = useMutation({
+    mutationFn: (args: { targetKind: "item" | "passive"; itemId: string | null; passiveName: string | null; expectedStage: number }) =>
+      api.evolveItem(args),
+    onSuccess: (r) => { setState(r.state); setEvolutionResult(r.evolution); },
+    onError: onErr,
+  });
   const useAll = useMutation({
     mutationFn: () => api.useAllConsumables({}),
     onSuccess: (r) => { setState(r.state); showToast(r.message); },
@@ -402,10 +585,11 @@ export function App() {
   });
 
   const ascension = useMutation({
-    mutationFn: (choice: "continue" | "rebirth") => api.ascensionChoice({ choice }),
-    onSuccess: (r, choice) => {
+    mutationFn: (args: { choice: "continue" | "rebirth"; mode?: RebirthMode; origin?: string | null; systemType?: string | null }) =>
+      api.ascensionChoice({ choice: args.choice, mode: args.mode ?? "original", origin: args.origin ?? null, systemType: args.systemType ?? null }),
+    onSuccess: (r, args) => {
       showToast(r.message);
-      if (choice === "rebirth") {
+      if (args.choice === "rebirth") {
         prefetchRef.current = null; setPrefetchStatus("idle");
         setState(r.state); setTab("story"); setDrawn(null); setLastElapsed(null);
         setTribResult(null); setBreakthroughAnim(null);
@@ -648,7 +832,8 @@ export function App() {
       )}
       {state && state.ascensionChoicePending && !showPrologue && !storyEvent && !state.pendingTribulation && !tribResult && (
         <AscensionChoiceOverlay state={state} busy={ascension.isPending}
-          onChoice={(c) => ascension.mutate(c)} />
+          onContinue={() => ascension.mutate({ choice: "continue" })}
+          onRebirth={(mode, origin, systemType) => ascension.mutate({ choice: "rebirth", mode, origin, systemType })} />
       )}
       {breakthroughAnim && state && !showPrologue && !storyEvent && !state.pendingTribulation && !tribResult && (
         <BreakthroughOverlay
@@ -656,6 +841,10 @@ export function App() {
           power={powerOf(state)}
           onClose={() => setBreakthroughAnim(null)}
         />
+      )}
+      {evolutionResult && (
+        <EvolutionOverlay evolution={evolutionResult}
+          onClose={() => { setEvolutionResult(null); scrollTop(); }} />
       )}
       {drawModalOpen && drawn && drawn.length > 0 && (
         <DrawResultModal drawn={drawn} copied={drawCopied} notices={drawNotices} summary={drawSummary}
@@ -762,6 +951,7 @@ export function App() {
               />
             ) : tab === "story" ? (
               <StoryTab state={state} choosing={busy} lastElapsed={lastElapsed} prefetchStatus={prefetchStatus}
+                onOpenBag={() => { setTab("bag"); scrollTop(); }}
                 onChoose={(i) => { setPrepIndex(i); setPrepItemIds([]); setPrepDrawnNames([]); setPrepDrawLog([]); }} />
             ) : tab === "bag" ? (
               <BagTab state={state} onUse={(id) => useItem.mutate(id)} using={useItem.isPending}
@@ -769,11 +959,18 @@ export function App() {
                 decomposing={decompose.isPending}
                 onUseAll={() => useAll.mutate()} usingAll={useAll.isPending}
                 onToggleAutoUse={(v) => setAutoUse.mutate(v)}
-                onRepair={(id) => repair.mutate(id)} repairing={repair.isPending} />
+                onRepair={(id) => repair.mutate(id)} repairing={repair.isPending}
+                onRerollAffix={(itemId, affixIndex) => rerollAffix.mutate({ itemId, affixIndex })}
+                rerolling={rerollAffix.isPending}
+                onEvolve={(item) => evolve.mutate({ targetKind: "item", itemId: item.id, passiveName: null, expectedStage: evoStageOf(item) })}
+                evolving={evolve.isPending} />
             ) : tab === "tasks" ? (
               <TasksTab state={state} />
             ) : (
-              <LogTab log={log} state={state} />
+              <LogTab log={log} state={state}
+                onEvolvePassive={(name, stage) => evolve.mutate({ targetKind: "passive", itemId: null, passiveName: name, expectedStage: stage })}
+                evolving={evolve.isPending}
+                onRebirth={(mode, origin, systemType) => ascension.mutate({ choice: "rebirth", mode, origin, systemType })} rebirthBusy={ascension.isPending} />
             )}
           </main>
           {state.status === "playing" && !showPrologue && (
@@ -1353,52 +1550,378 @@ function BgmControl(props: { scene: BgmScene; variant: "toggle" | "full" }) {
   );
 }
 
-// ---------- 小層突破動畫（1.5 秒，可跳過） ----------
-// 飛升/登天道選擇：繼續仙界篇無盡爽下去，或重生繼承——永不強制結束
-function AscensionChoiceOverlay(props: { state: GameState; busy: boolean; onChoice: (c: "continue" | "rebirth") => void }) {
+// ---------- 重生繼承：預覽＋常駐入口＋里程碑提醒 ----------
+// 繼承預覽即時對帳：現在重生保留什麼/失去什麼/再撐一個大境界多多少。
+// 數字與 server ascensionChoice 結算同步（被動含進化形態、材料、稱號、靈根
+// 階級、成就保留；境界/背包/靈石/現有券重置；券獎勵隨境界遞增）。
+function NgPlusBadge() {
+  return (
+    <span className="ml-1.5 inline-block rounded-full bg-[rgba(255,200,60,0.2)] px-1.5 py-0.5 align-middle text-[10px] font-black text-[#ffd75e]">
+      二週目
+    </span>
+  );
+}
+
+// 出身/系統選擇器：開局頁與重生「新人生」共用（自選或抽）；
+// 新人生傳入混池（原池＋二週目專屬），專屬項標二週目徽章。
+function OriginSystemPicker(props: {
+  origins: readonly string[]; systems: readonly string[];
+  origin: string; systemType: string;
+  onOrigin: (o: string) => void; onSystemType: (sys: string) => void;
+}) {
+  const [rolling, setRolling] = useState<"origin" | "system" | "both" | null>(null);
+  const [showCustom, setShowCustom] = useState(false);
+  const roll = (which: "origin" | "system" | "both") => {
+    if (rolling) return;
+    setRolling(which);
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      ticks += 1;
+      if (which !== "system") props.onOrigin(pickRandom(props.origins));
+      if (which !== "origin") props.onSystemType(pickRandom(props.systems));
+      if (ticks >= 10) {
+        window.clearInterval(timer);
+        setRolling(null);
+      }
+    }, 70);
+  };
+  return (
+    <div>
+      <p className="text-center text-xs text-[var(--dim)]">出身與系統已隨機抽好，滿意就直接開始，不滿意重抽。</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="rounded-xl border border-[rgba(63,216,199,0.4)] bg-black/30 p-3.5">
+          <p className="text-xs tracking-widest text-[var(--jade)]">出身</p>
+          <p className="font-display mt-1.5 text-xl font-bold leading-snug">
+            {props.origin}{isNgPlusOrigin(props.origin) && <NgPlusBadge />}
+          </p>
+          <p className="mt-1.5 min-h-10 text-xs leading-relaxed text-[var(--dim)]">{ORIGIN_DESC[props.origin]}</p>
+          <button type="button" onClick={() => roll("origin")} disabled={rolling !== null}
+            aria-label="重抽出身"
+            className="mt-2 w-full rounded-lg border border-[rgba(63,216,199,0.5)] py-2 text-sm text-[var(--jade)] disabled:opacity-50">
+            {rolling === "origin" || rolling === "both" ? "命運轉動中…" : "🎲 重抽出身"}
+          </button>
+        </div>
+        <div className="rounded-xl border border-[rgba(232,182,76,0.5)] bg-black/30 p-3.5">
+          <p className="text-xs tracking-widest text-[var(--accent)]">綁定系統</p>
+          <p className="font-display mt-1.5 text-xl font-bold leading-snug">
+            {props.systemType}{isNgPlusSystem(props.systemType) && <NgPlusBadge />}
+          </p>
+          <p className="mt-1.5 min-h-10 text-xs leading-relaxed text-[var(--dim)]">{SYSTEM_DESC[props.systemType]}</p>
+          <button type="button" onClick={() => roll("system")} disabled={rolling !== null}
+            aria-label="重抽系統"
+            className="mt-2 w-full rounded-lg border border-[rgba(232,182,76,0.6)] py-2 text-sm text-[var(--accent)] disabled:opacity-50">
+            {rolling === "system" || rolling === "both" ? "系統匹配中…" : "🎲 重抽系統"}
+          </button>
+        </div>
+      </div>
+      <button type="button" onClick={() => roll("both")} disabled={rolling !== null}
+        aria-label="全部重抽"
+        className="mt-3 w-full rounded-lg border border-[var(--border)] py-2.5 text-sm text-[var(--dim)] disabled:opacity-50">
+        全部重抽
+      </button>
+      <button type="button" aria-expanded={showCustom} onClick={() => setShowCustom((v) => !v)}
+        aria-label="自選出身與系統"
+        className="mt-2.5 w-full rounded-lg border border-dashed border-[var(--border)] py-2.5 text-sm text-[var(--dim)]">
+        {showCustom ? "收起自選選單 ▴" : "不想用抽的？自選出身 / 系統 ▾"}
+      </button>
+      {showCustom && (
+        <div className="notice-in mt-3 rounded-xl border border-[var(--border)] bg-black/25 p-3.5">
+          <p className="text-xs leading-relaxed text-[var(--dim)]">
+            背景與系統可以直接點選，也可以抽。非宗門出身先在村莊打臉惡霸地主，每 3–5 集遇機緣：
+            拜入正派宗門、投身魔修血洗仇家，或散修獨行——選宗門本身就是機緣，有拜師禮包。
+          </p>
+          <div className="mt-3">
+            <p className="text-xs tracking-widest text-[var(--jade)]">選出身（點選）</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5" role="listbox" aria-label="選擇出身">
+              {props.origins.map((o) => (
+                <button key={o} type="button" role="option" aria-selected={props.origin === o}
+                  aria-label={`出身 ${o}${isNgPlusOrigin(o) ? "（二週目專屬）" : ""}`}
+                  onClick={() => props.onOrigin(o)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-bold ${props.origin === o
+                    ? "bg-[var(--jade)] text-black"
+                    : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                  {o}{isNgPlusOrigin(o) && <span className="ml-1 text-[10px] font-black text-[#ffd75e]">二週目</span>}
+                </button>
+              ))}
+            </div>
+            <p className="mt-3 text-xs tracking-widest text-[var(--accent)]">選系統（點選）</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5" role="listbox" aria-label="選擇系統類型">
+              {props.systems.map((sys) => (
+                <button key={sys} type="button" role="option" aria-selected={props.systemType === sys}
+                  aria-label={`系統 ${sys}${isNgPlusSystem(sys) ? "（二週目專屬）" : ""}`}
+                  onClick={() => props.onSystemType(sys)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-bold ${props.systemType === sys
+                    ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                    : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                  {sys}{isNgPlusSystem(sys) && <span className="ml-1 text-[10px] font-black text-[#ffd75e]">二週目</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RebirthPreview({ state, mode, origin, systemType }: {
+  state: GameState; mode: RebirthMode; origin: string; systemType: string;
+}) {
+  const major = majorOf(state.realmIdx);
+  const bonus = rebirthTicketBonus(major);
+  const layersToNext = (major + 1) * LAYERS - state.realmIdx;
+  const title = state.identityTitle || realmName(state.realmIdx);
+  const root = rootTierOf(state);
+  const passiveNames = state.protoCollection.map((e) => {
+    const chain = evoChainFor(e.name);
+    const stage = evoStageOf(e);
+    const form = chain?.forms[stage] ?? e.name;
+    return `${form}${stage > 0 ? `（進化${stage}階）` : ""}${e.strength < 1 ? "（半效）" : ""}`;
+  });
+  const materials = (Object.keys(EVO_MATERIALS) as EvoMaterialKind[])
+    .filter((k) => state.evoMaterials[k] > 0)
+    .map((k) => `${EVO_MATERIALS[k].icon}${EVO_MATERIALS[k].label} x${state.evoMaterials[k]}`);
+  const keep: string[] = [
+    passiveNames.length
+      ? `✦ 專屬被動寶物 ${passiveNames.length} 件（含進化形態）：${passiveNames.join("、")}`
+      : "✦ 專屬被動寶物：尚無收集（拍賣會/賭石限定）",
+    materials.length ? `🧬 進化材料：${materials.join("、")}` : "🧬 進化材料：目前沒有（大事件決戰掉落）",
+    `🏷 前世稱號「前世・${title}」：修煉收益 +20%`,
+    `🌱 ${root.name}（修煉 x${root.mult}）：靈根階級保留`,
+    `🏆 成就 ${state.achievements.length} 項＋進化/機緣紀錄`,
+    `🎟 抽卡券獎勵 +${bonus} 張（撐到${realmMajorName(major)}的獎勵；開局券 ${rebirthStartTickets(systemType)}＋獎勵＝重生後 ${rebirthStartTickets(systemType) + bonus} 張）`,
+    mode === "original"
+      ? `👤 名字「${state.name}」沿用不改（不能重新取名）・同背景「${origin}」同系統「${systemType}」同宿敵「${state.rival?.name ?? ""}」（帶模糊前世記憶），進入第 ${state.rebirthCount + 2} 世`
+      : `👤 名字「${state.name}」沿用不改（不能重新取名）・新背景「${origin}」${isNgPlusOrigin(origin) ? "（二週目專屬）" : ""}新系統「${systemType}」${isNgPlusSystem(systemType) ? "（二週目專屬）" : ""}，進入第 ${state.rebirthCount + 2} 世`,
+  ];
+  const lose: string[] = [
+    `⚡ 境界 ${realmName(state.realmIdx)} → 煉氣一層（修為與修為池歸零）`,
+    `🎒 背包寶物 ${state.inventory.length} 件（含等級/詞綴/進化形態）不保留——被動寶物不佔背包，所以上方全保留`,
+    `💎 靈石 ${state.spiritStones.toLocaleString("zh-TW")} → 開局 ${rebirthStartStones(origin).toLocaleString("zh-TW")}`,
+    `🎟 現有抽卡券 ${state.tickets} 張不保留（換成上方獎勵）`,
+    `🔥 永久戰力加成 +${state.powerBonusPct}%、氣運/聲望/魔威重置`,
+    mode === "original"
+      ? "📜 任務/因果/大事件/劇情紀錄重置；宿敵同一人，重新結怨"
+      : "📜 任務/因果/宿敵/大事件/劇情紀錄重置，新的一世重新結緣",
+  ];
+  return (
+    <div className="grid gap-3 text-left" aria-label="重生繼承預覽">
+      <div>
+        <p className="font-display text-sm font-black text-[var(--jade)]">✅ 現在重生，保留</p>
+        <ul className="mt-1.5 grid gap-1 text-[13px] leading-relaxed text-[#d8d2c2]">
+          {keep.map((line) => <li key={line}>{line}</li>)}
+        </ul>
+      </div>
+      <div>
+        <p className="font-display text-sm font-black text-[#ff9a8a]">❌ 失去 / 重置</p>
+        <ul className="mt-1.5 grid gap-1 text-[13px] leading-relaxed text-[#d8d2c2]">
+          {lose.map((line) => <li key={line}>{line}</li>)}
+        </ul>
+      </div>
+      <p className="rounded-lg border border-[rgba(232,182,76,0.45)] bg-[rgba(232,182,76,0.07)] px-3 py-2 text-[13px] leading-relaxed">
+        ⏳ 再撐到{realmMajorName(major + 1)}（還差 {layersToNext} 層）再重生：抽卡券獎勵 +5 → <b className="text-[#ffd75e]">+{bonus + 5} 張</b>，
+        前世稱號再升一格。越晚重生繼承越多；現在重生，被動寶物與靈根也不虧。
+      </p>
+    </div>
+  );
+}
+
+// 重生兩選項：原身重生（同背景同系統同宿敵，宿敵帶模糊前世記憶）vs
+// 新人生（開局頁複用自選/抽，混池含二週目專屬背景與系統各 3）。名字沿用不重取。
+function RebirthChoicePanel(props: {
+  state: GameState; busy: boolean;
+  onRebirth: (mode: RebirthMode, origin: string | null, systemType: string | null) => void;
+  onCancel: () => void; cancelLabel: string;
+}) {
+  const { state } = props;
+  const [mode, setMode] = useState<RebirthMode | null>(null);
+  const [origin, setOrigin] = useState<string>(() => pickRandom(ALL_ORIGINS));
+  const [systemType, setSystemType] = useState<string>(() => pickRandom(ALL_SYSTEMS));
+  if (mode === null) {
+    return (
+      <div aria-label="選擇重生方式">
+        <p className="text-center text-sm leading-relaxed text-[#d8d2c2]">
+          第 {state.rebirthCount + 2} 世怎麼活？名字「<b className="text-[#ffd75e]">{state.name}</b>」沿用不改，不能重新取名；
+          被動寶物（含進化形態）、材料、稱號、靈根與成就兩條路都保留。
+        </p>
+        <button type="button" disabled={props.busy} onClick={() => setMode("original")}
+          aria-label="原身重生：同背景同系統同宿敵"
+          className="mt-4 w-full rounded-xl border border-[rgba(63,216,199,0.6)] bg-[rgba(63,216,199,0.06)] px-4 py-4 text-left disabled:opacity-50">
+          <span className="font-display block text-lg font-black text-[var(--jade)]">♻️ 原身重生</span>
+          <span className="mt-1 block text-[13px] leading-relaxed text-[#d8d2c2]">
+            同背景「{state.origin}」同系統「{state.systemType}」同宿敵「{state.rival?.name ?? ""}」，
+            前世記憶全開、先知先覺打臉；宿敵帶模糊前世記憶，覺得你眼熟心悸。適合想把同一人生贏得更爽的人。
+          </span>
+        </button>
+        <button type="button" disabled={props.busy} onClick={() => setMode("newlife")}
+          aria-label="新人生：自選或抽新背景新系統，含二週目專屬"
+          className="mt-3 w-full rounded-xl border border-[rgba(232,182,76,0.6)] bg-[rgba(232,182,76,0.06)] px-4 py-4 text-left disabled:opacity-50">
+          <span className="font-display block text-lg font-black text-[#ffd75e]">🌈 新人生<NgPlusBadge /></span>
+          <span className="mt-1 block text-[13px] leading-relaxed text-[#d8d2c2]">
+            回到開局頁自選或抽：原 10 背景 6 系統＋二週目專屬背景（轉世仙尊/天道棄子/輪迴者）
+            與專屬系統（因果/前世/輪迴）混池，專屬標二週目徽章。適合收集不同開局的人。
+          </span>
+        </button>
+        <button type="button" disabled={props.busy} onClick={props.onCancel}
+          aria-label={props.cancelLabel}
+          className="mt-3 w-full rounded-xl border border-[var(--border)] py-2.5 text-sm text-[var(--dim)] disabled:opacity-50">
+          {props.cancelLabel}
+        </button>
+      </div>
+    );
+  }
+  const nextOrigin = mode === "original" ? state.origin : origin;
+  const nextSystem = mode === "original" ? state.systemType : systemType;
+  return (
+    <div aria-label={mode === "original" ? "原身重生確認" : "新人生選擇"}>
+      <p className="font-display text-center text-lg font-black">
+        {mode === "original" ? "♻️ 原身重生" : "🌈 新人生"}
+      </p>
+      <p className="mt-1 text-center text-[13px] leading-relaxed text-[#d8d2c2]">
+        名字「<b className="text-[#ffd75e]">{state.name}</b>」沿用不改，不能重新取名。
+        {mode === "original"
+          ? `同背景「${state.origin}」同系統「${state.systemType}」同宿敵「${state.rival?.name ?? ""}」（帶模糊前世記憶），前世記憶先知先覺。`
+          : "自選或抽新背景新系統，混池含二週目專屬，靈魂帶前世記憶轉世。"}
+      </p>
+      {mode === "newlife" && (
+        <div className="mt-4">
+          <OriginSystemPicker origins={ALL_ORIGINS} systems={ALL_SYSTEMS}
+            origin={origin} systemType={systemType}
+            onOrigin={setOrigin} onSystemType={setSystemType} />
+        </div>
+      )}
+      <div className="mt-4">
+        <RebirthPreview state={state} mode={mode} origin={nextOrigin} systemType={nextSystem} />
+      </div>
+      <p className="mt-3 text-sm font-bold leading-relaxed">
+        ⚠️ 確定要重生？境界回到煉氣一層、背包與靈石重置，<b>不可反悔</b>。
+      </p>
+      <button type="button" disabled={props.busy}
+        onClick={() => props.onRebirth(mode, mode === "newlife" ? origin : null, mode === "newlife" ? systemType : null)}
+        aria-label={mode === "original" ? "確認原身重生（不可反悔）" : "確認新人生重生（不可反悔）"}
+        className="font-display mt-3 w-full rounded-xl bg-[var(--jade)] py-3.5 text-lg font-black leading-normal text-[#04241f] disabled:opacity-50">
+        {props.busy ? "輪迴中…" : mode === "original" ? "確認原身重生，不可反悔" : "確認新人生，不可反悔"}
+      </button>
+      <button type="button" disabled={props.busy} onClick={() => setMode(null)}
+        aria-label="返回重生方式選擇"
+        className="mt-2 w-full rounded-xl border border-[var(--border)] py-2.5 text-sm text-[var(--dim)] disabled:opacity-50">
+        返回選重生方式
+      </button>
+      <button type="button" disabled={props.busy} onClick={props.onCancel}
+        aria-label={props.cancelLabel}
+        className="mt-2 w-full rounded-xl border border-[var(--border)] py-2.5 text-sm text-[var(--dim)] disabled:opacity-50">
+        {props.cancelLabel}
+      </button>
+    </div>
+  );
+}
+
+// 紀錄頁常駐重生入口：成仙後隨時可重生（選方式＋雙確認防誤觸）；未成仙顯示解鎖預告。
+function RebirthPanel({ state, busy, onRebirth }: {
+  state: GameState; busy: boolean;
+  onRebirth: (mode: RebirthMode, origin: string | null, systemType: string | null) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const major = majorOf(state.realmIdx);
+  useEffect(() => { setConfirming(false); }, [state.realmIdx, state.rebirthCount]);
+  if (major < REBIRTH_MIN_MAJOR) {
+    return (
+      <div className="jade-frame mt-3 rounded-2xl p-4" aria-label="重生繼承（飛升後解鎖）">
+        <p className="font-display text-lg font-black text-[var(--jade)]">♻️ 重生繼承（飛升後解鎖）</p>
+        <p className="mt-1 text-sm leading-relaxed text-[#d8d2c2]">
+          渡劫飛升成真仙後解鎖：成仙後這裡隨時可重生回煉氣一層，選原身重生（同背景同系統同宿敵）
+          或新人生（自選/抽新背景新系統，含二週目專屬轉世仙尊/因果系統等），名字沿用不重取；
+          保留專屬被動寶物（含進化形態）、進化材料、前世稱號與靈根，抽卡券獎勵真仙 +10 起、每多撐一個大境界 +5。
+          目前{realmName(state.realmIdx)}，距飛升還差 {REBIRTH_MIN_MAJOR * LAYERS - state.realmIdx} 層。
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="jade-frame mt-3 rounded-2xl p-4" aria-label="重生繼承常駐入口">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="font-display text-lg font-black text-[var(--jade)]">♻️ 重生繼承・隨時可重生</p>
+        <p className="shrink-0 text-sm font-black text-[#ffd75e]">現在重生券 +{rebirthTicketBonus(major)}</p>
+      </div>
+      <p className="mt-0.5 text-xs text-[var(--dim)]">
+        已成仙，重生入口常駐在紀錄頁，不用等彈窗。里程碑（大羅/聖人/天道）會再提醒一次，關閉也不會錯過。
+        重生可選原身重生或新人生（混池含二週目專屬），名字沿用不重取。
+      </p>
+      {!confirming ? (
+        <>
+          <div className="mt-3">
+            <RebirthPreview state={state} mode="original" origin={state.origin} systemType={state.systemType} />
+          </div>
+          <button type="button" disabled={busy} onClick={() => setConfirming(true)}
+            aria-label="重生繼承入口"
+            className="mt-4 w-full rounded-xl border border-[rgba(63,216,199,0.6)] py-3.5 text-base font-black leading-normal text-[var(--jade)] disabled:opacity-50">
+            ♻️ 重生繼承，重新打臉
+          </button>
+        </>
+      ) : (
+        <div className="mt-4 rounded-xl border border-[rgba(63,216,199,0.5)] bg-[rgba(63,216,199,0.06)] p-4">
+          <RebirthChoicePanel state={state} busy={busy} onRebirth={onRebirth}
+            onCancel={() => setConfirming(false)} cancelLabel="先不重生，繼續爽" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 里程碑重生提醒：飛升/大羅/聖人/天道各彈一次，可關閉——關閉不是錯過，
+// 紀錄頁常駐入口隨時可重生。永不強制結束。
+const REBIRTH_MILESTONE_COPY: Record<number, { icon: string; title: string; line: string }> = {
+  9: { icon: "🌈", title: "白日飛升", line: "仙門之後不是終點——真仙、金仙、太乙、大羅、準聖、聖人、天道，修仙之路無盡延續。" },
+  12: { icon: "🌌", title: "證道大羅", line: "大羅天上，跳出三界外、不在五行中。仙界篇正酣，也到了可以考慮輪迴重修、帶著前世底蘊重新打臉的時機。" },
+  14: { icon: "☀️", title: "立地成聖", line: "聖人之下皆螻蟻，你已是下棋的人。再往上是天道；或者輪迴一世，把這一世的底蘊全帶回去。" },
+};
+function AscensionChoiceOverlay(props: {
+  state: GameState; busy: boolean;
+  onContinue: () => void;
+  onRebirth: (mode: RebirthMode, origin: string | null, systemType: string | null) => void;
+}) {
   const [confirmRebirth, setConfirmRebirth] = useState(false);
   const { state } = props;
   const major = majorOf(state.realmIdx);
+  const copy = REBIRTH_MILESTONE_COPY[major] ?? {
+    icon: "👑", title: "登臨天道",
+    line: "與天道平起平坐，天道之上還有重天。繼續登天無盡爽下去，或輪迴重生、帶著天道底蘊重新打臉。",
+  };
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-sm" role="dialog" aria-modal="true"
-      aria-label="飛升選擇：繼續仙界篇或重生繼承" data-sfx-zone="custom">
+      aria-label={`${copy.title}：繼續修仙或重生繼承`} data-sfx-zone="custom">
       <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-5 py-8 pb-safe-offset-28 [&>*]:shrink-0">
-        <p className="text-center text-5xl" aria-hidden>🌈</p>
+        <p className="text-center text-5xl" aria-hidden>{copy.icon}</p>
         <h2 className="font-display mt-3 text-center text-3xl font-black leading-normal text-[#ffd75e]">
-          {major >= 15 ? "登臨天道" : "白日飛升"}
+          {copy.title}
         </h2>
         <p className="mt-2 text-center text-sm leading-relaxed text-[var(--dim)]">
-          {state.name}已踏入{realmName(state.realmIdx)}——仙門之後不是終點。
-          {major >= 15 ? "天道之上還有重天，" : "真仙、金仙、太乙、大羅、準聖、聖人、天道，"}
-          修仙之路無盡延續。接下來，怎麼爽？
+          {state.name}已踏入{realmName(state.realmIdx)}。{copy.line}接下來，怎麼爽？
         </p>
-        <button type="button" disabled={props.busy} onClick={() => props.onChoice("continue")}
-          aria-label="繼續仙界篇爽下去"
+        <button type="button" disabled={props.busy} onClick={props.onContinue}
+          aria-label="繼續修仙，不重生"
           className="font-display mt-6 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.35)] disabled:opacity-50">
           ⚡ 繼續{major >= 15 ? "登天" : "仙界篇"}，爽下去
         </button>
-        <p className="mt-1.5 text-center text-xs text-[var(--dim)]">境界、寶物、靈石全保留，劇情無盡推進</p>
+        <p className="mt-1.5 text-center text-xs leading-relaxed text-[var(--dim)]">
+          境界、寶物、靈石全保留，劇情無盡推進。這個提醒每個里程碑只彈一次；
+          之後想重生，<b className="text-[var(--jade)]">紀錄頁隨時有重生入口</b>，不會錯過。
+        </p>
         {!confirmRebirth ? (
-          <button type="button" disabled={props.busy} onClick={() => setConfirmRebirth(true)}
-            aria-label="重生繼承"
-            className="mt-5 w-full rounded-xl border border-[rgba(63,216,199,0.6)] py-3.5 text-base font-black leading-normal text-[var(--jade)] disabled:opacity-50">
-            ♻️ 重生繼承，重新打臉
-          </button>
+          <>
+            <button type="button" disabled={props.busy} onClick={() => setConfirmRebirth(true)}
+              aria-label="重生繼承"
+              className="mt-5 w-full rounded-xl border border-[rgba(63,216,199,0.6)] py-3.5 text-base font-black leading-normal text-[var(--jade)] disabled:opacity-50">
+              ♻️ 重生繼承，重新打臉
+            </button>
+            <p className="mt-1.5 text-center text-xs text-[var(--dim)]">
+              現在重生抽卡券 +{rebirthTicketBonus(major)}，再撐一個大境界 +5——可選原身重生或新人生（含二週目專屬），名字沿用不重取
+            </p>
+          </>
         ) : (
           <div className="mt-5 rounded-xl border border-[rgba(63,216,199,0.5)] bg-[rgba(63,216,199,0.06)] p-4">
-            <p className="text-sm leading-relaxed">
-              重生回煉氣一層，保留：專屬被動寶物 {state.protoCollection.length} 件、稱號「前世・{state.identityTitle || realmName(state.realmIdx)}」（修煉 +20%）、靈根與成就，另送抽卡券 10 張。
-            </p>
-            <button type="button" disabled={props.busy} onClick={() => props.onChoice("rebirth")}
-              aria-label="確認重生繼承"
-              className="font-display mt-3 w-full rounded-xl bg-[var(--jade)] py-3.5 text-lg font-black leading-normal text-[#04241f] disabled:opacity-50">
-              確認重生
-            </button>
-            <button type="button" disabled={props.busy} onClick={() => setConfirmRebirth(false)}
-              aria-label="取消重生"
-              className="mt-2 w-full rounded-xl border border-[var(--border)] py-2.5 text-sm text-[var(--dim)]">
-              先不重生
-            </button>
+            <RebirthChoicePanel state={state} busy={props.busy} onRebirth={props.onRebirth}
+              onCancel={() => setConfirmRebirth(false)} cancelLabel="先不重生" />
           </div>
         )}
       </div>
@@ -1782,7 +2305,9 @@ const WAIT_TIPS = [
   "【系統】法寶功法靈寵有耐久與等級：重複抽到不堆疊，直接升等補耐久；耐久歸零只是損壞待修、永不消失（+10 滿級也一樣），背包花靈石修回滿、費用隨品級。靈根抽到自動融合。",
   "【系統】戰力看品級：基礎戰力每高一品 x4，成長遞減封頂 +10——寶品滿級 217，仙品 +0 就 320，神品 +0 高達 1280，低品級疊再多也壓不過高品級。",
   "【系統】時間會流逝：打臉數日、閉關秘境數月、渡劫數年，境界越高單集跨度越長，不會化神還十六歲。",
+  "【系統】大事件連戰鎖境：連戰 2-3 集期間境界鎖定、每集只跨數日，修為戰意蓄勢壓而不發；決戰大勝後造化灌體一次連破結算，壓縮的歲月閉關一次補跳。決戰集是專屬章節，篇幅與群像規格都高於日常集。",
   "【系統】聲望高了，宗門團寵與拍賣撿漏都會找上門。",
+  "【系統】神器靈寵有進化路線：寶品以上法寶/功法/靈寵與被動寶物各有三段形態（如祖龍幼崽吃神獸精血→真龍→祖龍），材料只由大事件決戰掉落，背包/寶物牆點進化，下一集劇情點名新形態。",
   "【系統】戰力隨境界指數膨脹：煉氣百級，渡劫京級，後期戰天戰地戰空氣。",
   "【系統】煉氣期一集可連破 1-3 層；築基後一階一階穩步升，每集只升一層——拍賣奪寶、賭石大漲、渡劫抵擋九十分以上、因果造化、宿敵大打臉頓悟等機緣降臨時，才能連破跳階。跨大境界過考驗，雷越劈越兇（青雷→紫雷→金雷→滅世黑雷），但一定突破。",
 ];
@@ -1861,6 +2386,9 @@ function WaitingOverlay(props: {
 // ---------- 開局序章（背景故事，系統未覺醒的低谷段） ----------
 // 取名後立刻顯示（程式內建文本，每種出身 5 篇隨機抽）；第一章在背景生成，
 // 讀完點繼續多半已備好，等待變成閱讀。
+// 重生序章改三幕分段演出（前世落幕→輪迴→新身睜眼）：逐段點擊、可跳過，
+// 伺服器模板注入前世稱號/宿敵名/最強寶物；舊存檔無 prologueActs 時把全文
+// 段落切三幕照樣演出。宿敵預告與進入第一章在最後一幕才出現。
 function PrologueScreen(props: {
   state: GameState;
   openingStatus: "idle" | "generating" | "ready" | "error";
@@ -1882,6 +2410,24 @@ function PrologueScreen(props: {
   }, [props.openingStatus]);
   const ready = props.openingStatus === "ready" || state.openingReady;
   const paragraphs = state.prologue.split("\n").filter(Boolean);
+  const isRebirth = state.rebirthCount > 0;
+  const acts = !isRebirth ? [] : state.prologueActs.length >= 3 ? state.prologueActs : (() => {
+    const third = Math.max(1, Math.ceil(paragraphs.length / 3));
+    const titles = ["前世落幕", "輪迴", state.rebirthMode === "newlife" ? "新身睜眼" : "原身睜眼"];
+    return titles.map((title, i) => ({
+      kicker: ["第一幕", "第二幕", "第三幕"][i] ?? "",
+      title,
+      body: paragraphs.slice(i * third, (i + 1) * third).join("\n"),
+    })).filter((a) => a.body);
+  })();
+  const ceremony = acts.length >= 2;
+  const [actIdx, setActIdx] = useState(0);
+  useEffect(() => { setActIdx(0); }, [state.prologueTitle, state.rebirthCount]);
+  // 換幕回頂：下一幕按鈕在頁尾，不回頂會停在新一幕的半路
+  useEffect(() => { if (ceremony) window.scrollTo({ top: 0 }); }, [actIdx, ceremony]);
+  const act = ceremony ? acts[Math.min(actIdx, acts.length - 1)] : undefined;
+  const lastAct = !ceremony || actIdx >= acts.length - 1;
+  const actParagraphs = act ? act.body.split("\n").filter(Boolean) : paragraphs;
   return (
     <main className="mx-auto w-full max-w-2xl px-4 pb-16 pt-6">
       <div className="text-center">
@@ -1892,23 +2438,69 @@ function PrologueScreen(props: {
         </h1>
         <p className="mt-2 text-sm text-[var(--dim)]">
           {state.name}・十六歲・{state.origin}
+          {isNgPlusOrigin(state.origin) && <NgPlusBadge />}
+          {isRebirth && (
+            <span className="ml-1.5 inline-block rounded-full bg-[rgba(63,216,199,0.16)] px-1.5 py-0.5 align-middle text-[10px] font-black text-[var(--jade)]">
+              第{state.rebirthCount + 1}世・{state.rebirthMode === "newlife" ? "轉世新人生" : "原身重生"}
+            </span>
+          )}
         </p>
       </div>
 
-      <section className="sys-frame story-in mt-6 rounded-2xl p-5" aria-label="背景故事">
+      {ceremony && act && (
+        <div className="mt-6 flex items-center justify-center gap-2" aria-label={`序章三幕進度：第 ${actIdx + 1} 幕，共 ${acts.length} 幕`}>
+          {acts.map((a, i) => (
+            <span key={a.kicker} className={`rounded-full px-2.5 py-1 text-xs font-black ${i === actIdx
+              ? "bg-[rgba(232,182,76,0.2)] text-[#ffd75e] ring-1 ring-[rgba(232,182,76,0.7)]"
+              : i < actIdx ? "text-[var(--jade)]" : "text-[var(--dim)] opacity-60"}`}>
+              {i < actIdx ? "✓ " : ""}{a.kicker}・{a.title}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <section key={ceremony ? actIdx : "full"} className="sys-frame story-in mt-4 rounded-2xl p-5"
+        aria-label={ceremony && act ? `序章${act.kicker}・${act.title}` : "背景故事"}>
+        {ceremony && act && (
+          <p className="realm-pop font-display mb-4 text-center text-2xl font-black tracking-[0.2em] text-[#ffd75e]">
+            {act.kicker}・{act.title}
+          </p>
+        )}
         <div className="novel-body font-display text-[17px] leading-loose">
-          {paragraphs.map((para, i) => (
+          {actParagraphs.map((para, i) => (
             <p key={i} className={i === 0 ? "novel-dropcap" : para.startsWith("「") ? "novel-dialogue" : undefined}>
               {para}
             </p>
           ))}
         </div>
-        <p className="mt-5 border-t border-[rgba(232,182,76,0.25)] pt-3 text-center text-sm text-[var(--dim)]">
-          —— 而命運的齒輪，正在這一夜悄悄轉動。
-        </p>
+        {lastAct && (
+          <p className="mt-5 border-t border-[rgba(232,182,76,0.25)] pt-3 text-center text-sm text-[var(--dim)]">
+            —— 而命運的齒輪，正在這一夜悄悄轉動。
+          </p>
+        )}
       </section>
 
-      {state.rival && (
+      {ceremony && !lastAct && (
+        <>
+          <button
+            type="button"
+            onClick={() => setActIdx((i) => Math.min(i + 1, acts.length - 1))}
+            className="font-display mt-6 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.35)]"
+            aria-label={`下一幕：${acts[actIdx + 1]?.kicker}・${acts[actIdx + 1]?.title}`}
+          >
+            {acts[actIdx + 1]?.kicker}・{acts[actIdx + 1]?.title} →
+          </button>
+          <div className="mt-3 flex items-center justify-between text-xs text-[var(--dim)]">
+            <span>{ready ? "第一章已備好，演完三幕即可進入" : `第一章背景生成中… ${genSec.toFixed(0)} 秒`}</span>
+            <button type="button" onClick={() => setActIdx(acts.length - 1)}
+              className="underline underline-offset-2" aria-label="跳過序章演出，直接到最後一幕">
+              跳過演出 ≫
+            </button>
+          </div>
+        </>
+      )}
+
+      {lastAct && state.rival && (
         <section className="mt-4 rounded-xl border border-[rgba(224,74,58,0.45)] bg-[rgba(224,74,58,0.07)] px-4 py-3" aria-label="宿敵預告">
           <p className="font-display font-black text-[#ff9a8a]">
             🤡 宿敵・{state.rival.archetype}（名字第一章揭曉）
@@ -1917,27 +2509,40 @@ function PrologueScreen(props: {
             {state.rival.relation}，口頭禪「{state.rival.catchphrase}」。
             第一章她/他就會來羞辱你——之後每隔一兩集就帶著更強的靠山回來刷臉，每次都被打臉，
             只能望著你的背影望塵莫及。
+            {state.rival.pastLifeMemory && "她/他帶模糊前世記憶，見你莫名眼熟心悸，嘴上更兇掩飾心虛。"}
           </p>
           <p className="mt-1.5 text-sm leading-relaxed">
-            <span className="font-bold text-[var(--jade)]">即將綁定{state.systemType}：</span>
+            <span className="font-bold text-[var(--jade)]">即將綁定{state.systemType}{isNgPlusSystem(state.systemType) && <NgPlusBadge />}：</span>
             <span className="text-[var(--text)]">{SYSTEM_DESC[state.systemType]}</span>
           </p>
         </section>
       )}
 
-      <button
-        type="button"
-        disabled={!ready}
-        onClick={props.onContinue}
-        className="font-display mt-6 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.35)] disabled:opacity-60"
-        aria-label={ready ? "繼續，進入第一章系統覺醒" : "第一章生成中"}
-      >
-        {ready
-          ? "⚡ 繼續——系統覺醒，第一章"
-          : props.openingStatus === "error"
-            ? "第一章生成失敗"
-            : `☯ 第一章生成中… ${genSec.toFixed(0)} 秒（先讀序章）`}
-      </button>
+      {lastAct && (
+        <>
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={props.onContinue}
+            className="font-display mt-6 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.35)] disabled:opacity-60"
+            aria-label={ready ? "繼續，進入第一章系統覺醒" : "第一章生成中"}
+          >
+            {ready
+              ? "⚡ 繼續——系統覺醒，第一章"
+              : props.openingStatus === "error"
+                ? "第一章生成失敗"
+                : `☯ 第一章生成中… ${genSec.toFixed(0)} 秒（先讀序章）`}
+          </button>
+          {ceremony && (
+            <div className="mt-3 text-center">
+              <button type="button" onClick={() => setActIdx(0)}
+                className="text-xs text-[var(--dim)] underline underline-offset-2" aria-label="重看序章三幕演出">
+                ↺ 重看三幕
+              </button>
+            </div>
+          )}
+        </>
+      )}
       {!ready && props.openingStatus === "generating" && (
         <p key={Math.floor(genSec / 4)} className="notice-in jade-frame mt-3 rounded-xl bg-[rgba(63,216,199,0.06)] px-4 py-3 text-center text-sm leading-relaxed text-[var(--jade)]">
           {WAIT_TIPS[Math.floor(genSec / 4) % WAIT_TIPS.length]}
@@ -1955,7 +2560,7 @@ function PrologueScreen(props: {
       <div className="mt-4 text-center">
         <button type="button" disabled={props.abandoning} onClick={props.onAbandon}
           className="text-xs text-[var(--dim)] underline underline-offset-2">
-          放棄這一局，重新取名
+          {isRebirth ? "放棄這一世（繼承全失，回到開局）" : "放棄這一局，重新取名"}
         </button>
       </div>
     </main>
@@ -1969,25 +2574,8 @@ function StartScreen(props: {
   onStart: (name: string, origin: (typeof ORIGINS)[number], systemType: (typeof SYSTEMS)[number]) => void;
 }) {
   const [name, setName] = useState(randomName);
-  const [origin, setOrigin] = useState<(typeof ORIGINS)[number]>(() => pickRandom(ORIGINS));
-  const [systemType, setSystemType] = useState<(typeof SYSTEMS)[number]>(() => pickRandom(SYSTEMS));
-  const [rolling, setRolling] = useState<"origin" | "system" | "both" | null>(null);
-  const [showCustom, setShowCustom] = useState(false);
-
-  const roll = (which: "origin" | "system" | "both") => {
-    if (rolling) return;
-    setRolling(which);
-    let ticks = 0;
-    const timer = window.setInterval(() => {
-      ticks += 1;
-      if (which !== "system") setOrigin(pickRandom(ORIGINS));
-      if (which !== "origin") setSystemType(pickRandom(SYSTEMS));
-      if (ticks >= 10) {
-        window.clearInterval(timer);
-        setRolling(null);
-      }
-    }, 70);
-  };
+  const [origin, setOrigin] = useState<string>(() => pickRandom(ORIGINS));
+  const [systemType, setSystemType] = useState<string>(() => pickRandom(SYSTEMS));
 
   return (
     <main className="mx-auto w-full max-w-2xl px-4 pb-10 pt-6">
@@ -2019,78 +2607,19 @@ function StartScreen(props: {
           </button>
         </div>
 
-        <p className="mt-4 text-center text-xs text-[var(--dim)]">出身與系統已隨機抽好，滿意就直接開始，不滿意重抽。</p>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-[rgba(63,216,199,0.4)] bg-black/30 p-3.5">
-            <p className="text-xs tracking-widest text-[var(--jade)]">出身</p>
-            <p className="font-display mt-1.5 text-xl font-bold leading-snug">{origin}</p>
-            <p className="mt-1.5 min-h-10 text-xs leading-relaxed text-[var(--dim)]">{ORIGIN_DESC[origin]}</p>
-            <button type="button" onClick={() => roll("origin")} disabled={rolling !== null}
-              className="mt-2 w-full rounded-lg border border-[rgba(63,216,199,0.5)] py-2 text-sm text-[var(--jade)] disabled:opacity-50">
-              {rolling === "origin" || rolling === "both" ? "命運轉動中…" : "🎲 重抽出身"}
-            </button>
-          </div>
-          <div className="rounded-xl border border-[rgba(232,182,76,0.5)] bg-black/30 p-3.5">
-            <p className="text-xs tracking-widest text-[var(--accent)]">綁定系統</p>
-            <p className="font-display mt-1.5 text-xl font-bold leading-snug">{systemType}</p>
-            <p className="mt-1.5 min-h-10 text-xs leading-relaxed text-[var(--dim)]">{SYSTEM_DESC[systemType]}</p>
-            <button type="button" onClick={() => roll("system")} disabled={rolling !== null}
-              className="mt-2 w-full rounded-lg border border-[rgba(232,182,76,0.6)] py-2 text-sm text-[var(--accent)] disabled:opacity-50">
-              {rolling === "system" || rolling === "both" ? "系統匹配中…" : "🎲 重抽系統"}
-            </button>
-          </div>
+        <div className="mt-4">
+          <OriginSystemPicker origins={ORIGINS} systems={SYSTEMS}
+            origin={origin} systemType={systemType}
+            onOrigin={setOrigin} onSystemType={setSystemType} />
         </div>
-
-        <button type="button" onClick={() => roll("both")} disabled={rolling !== null}
-          className="mt-3 w-full rounded-lg border border-[var(--border)] py-2.5 text-sm text-[var(--dim)] disabled:opacity-50">
-          全部重抽
-        </button>
-        <button type="button" aria-expanded={showCustom} onClick={() => setShowCustom((v) => !v)}
-          className="mt-2.5 w-full rounded-lg border border-dashed border-[var(--border)] py-2.5 text-sm text-[var(--dim)]">
-          {showCustom ? "收起自選選單 ▴" : "不想用抽的？自選出身 / 系統 ▾"}
-        </button>
-        {showCustom && (
-          <div className="notice-in mt-3 rounded-xl border border-[var(--border)] bg-black/25 p-3.5">
-        <p className="text-xs leading-relaxed text-[var(--dim)]">
-          背景與系統可以直接點選，也可以抽。非宗門出身先在村莊打臉惡霸地主，每 3–5 集遇機緣：
-          拜入正派宗門、投身魔修血洗仇家，或散修獨行——選宗門本身就是機緣，有拜師禮包。
-        </p>
-        <div className="mt-3">
-          <p className="text-xs tracking-widest text-[var(--jade)]">選出身（點選）</p>
-          <div className="mt-1.5 flex flex-wrap gap-1.5" role="listbox" aria-label="選擇出身">
-            {ORIGINS.map((o) => (
-              <button key={o} type="button" role="option" aria-selected={origin === o}
-                onClick={() => setOrigin(o)}
-                className={`rounded-full px-3 py-1.5 text-xs font-bold ${origin === o
-                  ? "bg-[var(--jade)] text-black"
-                  : "border border-[var(--border)] text-[var(--dim)]"}`}>
-                {o}
-              </button>
-            ))}
-          </div>
-          <p className="mt-3 text-xs tracking-widest text-[var(--accent)]">選系統（點選）</p>
-          <div className="mt-1.5 flex flex-wrap gap-1.5" role="listbox" aria-label="選擇系統類型">
-            {SYSTEMS.map((sys) => (
-              <button key={sys} type="button" role="option" aria-selected={systemType === sys}
-                onClick={() => setSystemType(sys)}
-                className={`rounded-full px-3 py-1.5 text-xs font-bold ${systemType === sys
-                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                  : "border border-[var(--border)] text-[var(--dim)]"}`}>
-                {sys}
-              </button>
-            ))}
-          </div>
-        </div>
-          </div>
-        )}
         <button
           type="button" disabled={props.starting || !name.trim()}
-          onClick={() => props.onStart(name.trim(), origin, systemType)}
+          onClick={() => props.onStart(name.trim(), origin as (typeof ORIGINS)[number], systemType as (typeof SYSTEMS)[number])}
           className="font-display mt-3 w-full rounded-xl bg-[var(--accent)] py-4 text-xl font-black leading-normal tracking-widest text-[var(--on-accent)] shadow-[0_0_28px_rgba(232,182,76,0.35)] disabled:opacity-50"
         >
           {props.starting ? "系統覺醒中…" : "⚡ 開始修仙，系統覺醒"}
         </button>
-        <p className="mt-3 text-center text-xs text-[var(--dim)]">煉氣一層 → 渡劫飛升 → 仙界篇（真仙→金仙→太乙→大羅→準聖→聖人→天道）無盡延續<br />舞台：山村 → 宗門 → 上界 → 仙界 → 諸天 → 戰天道、戰虛空</p>
+        <p className="mt-3 text-center text-xs text-[var(--dim)]">煉氣一層 → 渡劫飛升 → 仙界篇（真仙→金仙→太乙→大羅→準聖→聖人→天道）無盡延續<br />成仙後可重生：原身重生同背景同宿敵，或新人生自選/抽（含二週目專屬轉世仙尊・因果系統），名字沿用不重取<br />舞台：山村 → 宗門 → 上界 → 仙界 → 諸天 → 戰天道、戰虛空</p>
       </section>
     </main>
   );
@@ -2118,6 +2647,9 @@ function RivalCard({ state }: { state: GameState }) {
           <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
             <span className="rounded-full bg-[rgba(224,74,58,0.18)] px-2 py-0.5 font-bold text-[#ff9a8a]">👋 被打臉 {r.faceSlaps} 次</span>
             <span className="rounded-full bg-black/35 px-2 py-0.5 text-[var(--dim)]">心態：{r.mood}</span>
+            {r.pastLifeMemory && (
+              <span className="rounded-full bg-[rgba(255,200,60,0.16)] px-2 py-0.5 font-bold text-[#ffd75e]">🌫 模糊前世記憶：覺得你眼熟心悸</span>
+            )}
             <span className="rounded-full bg-black/35 px-2 py-0.5 text-[var(--dim)]">
               {r.faceSlaps === 0 ? "即將登場羞辱你" : `還會帶靠山「${r.nextAid}」回來送臉`}
             </span>
@@ -2164,7 +2696,15 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
             </span>
           </p>
           <p className="mt-0.5 text-xs text-[var(--accent)]">
-            【{state.systemType}】{state.inheritedTalent ? `・${state.inheritedTalent}` : ""}
+            【{state.systemType}】{isNgPlusSystem(state.systemType) && <NgPlusBadge />}
+            {isNgPlusOrigin(state.origin) && <span className="text-[var(--dim)]">出身{state.origin}</span>}
+            {isNgPlusOrigin(state.origin) && <NgPlusBadge />}
+            {state.rebirthCount > 0 && (
+              <span className="ml-1.5 inline-block rounded-full bg-[rgba(63,216,199,0.16)] px-1.5 py-0.5 align-middle text-[10px] font-black text-[var(--jade)]">
+                第{state.rebirthCount + 1}世・{state.rebirthMode === "newlife" ? "轉世新人生" : "原身重生"}
+              </span>
+            )}
+            {state.inheritedTalent ? `・${state.inheritedTalent}` : ""}
           </p>
           <p className="mt-1.5 flex flex-wrap gap-1.5">
             <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${
@@ -2261,6 +2801,22 @@ function StatusPanel(props: { state: GameState; onAbandon: () => void; abandonin
               ✦ 被動寶物 {state.protoCollection.length} 件
             </span>
             <span className="text-[var(--dim)]">{parts.join("・")}・永久生效</span>
+          </p>
+        );
+      })()}
+      {(() => {
+        const mats = (Object.keys(EVO_MATERIALS) as EvoMaterialKind[])
+          .filter((k) => state.evoMaterials[k] > 0);
+        const ready = readyEvolutions(state);
+        if (!mats.length && !ready.length) return null;
+        return (
+          <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+            aria-label={`進化材料：${mats.map((k) => `${EVO_MATERIALS[k].label} ${state.evoMaterials[k]}`).join("、")}${ready.length ? `；${ready.length} 件可進化` : ""}`}>
+            <span className="rounded-full bg-[rgba(255,200,60,0.14)] px-2 py-0.5 font-bold text-[#ffd75e]">🧬 進化材料</span>
+            <span className="text-[var(--dim)]">
+              {mats.map((k) => `${EVO_MATERIALS[k].icon}${EVO_MATERIALS[k].label} x${state.evoMaterials[k]}`).join("・")}
+              {ready.length ? `・✨ ${ready.length} 件可進化（背包/寶物牆）` : "・大事件決戰掉落"}
+            </span>
           </p>
         );
       })()}
@@ -2408,7 +2964,7 @@ function storyParagraphs(story: string): string[] {
   return paras.length ? paras : [story];
 }
 
-function StoryTab(props: { state: GameState; choosing: boolean; lastElapsed: number | null; prefetchStatus: "idle" | "generating" | "ready"; onChoose: (i: number) => void }) {
+function StoryTab(props: { state: GameState; choosing: boolean; lastElapsed: number | null; prefetchStatus: "idle" | "generating" | "ready"; onChoose: (i: number) => void; onOpenBag: () => void }) {
   const { state } = props;
   const [paper, setPaper] = useState(() => localStorage.getItem("story-paper") === "1");
   const [serif, setSerif] = useState(() => localStorage.getItem("story-serif") !== "0");
@@ -2418,6 +2974,10 @@ function StoryTab(props: { state: GameState; choosing: boolean; lastElapsed: num
     ? [baseParas[0] as string, opener, ...baseParas.slice(1)]
     : baseParas;
   const eventName = state.lastDelta?.tribulationKind || state.lastDelta?.eventType || "日常";
+  // 大事件專屬排版：章節名（連戰・階段／決戰・場景）＋紅金框，決戰集標題放大
+  const arcChapter = state.lastDelta?.arcChapter || "";
+  const isArc = Boolean(state.lastDelta?.arcLabel);
+  const isArcFinale = isArc && (state.lastDelta?.arcStage ?? 0) >= (state.lastDelta?.arcTotal ?? 1);
   return (
     <section className="mt-4" aria-label="劇情">
       {state.systemNotice && (
@@ -2426,17 +2986,58 @@ function StoryTab(props: { state: GameState; choosing: boolean; lastElapsed: num
           {state.systemNotice}
         </p>
       )}
+      {state.lastDelta?.arcLabel ? (
+        <div key={`${state.turn}-arc`} className="arc-frame notice-in mt-3 rounded-xl px-3.5 py-2.5"
+          aria-label={`大事件${state.lastDelta.arcLabel}，第${state.lastDelta.arcStage}集，共${state.lastDelta.arcTotal}集`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-display text-base font-black text-[#ffb3a3]">
+              ⚔️ 大事件・{state.lastDelta.arcLabel}
+            </p>
+            <p className="text-xs font-black tracking-widest text-[#ffd75e]">
+              連戰 {state.lastDelta.arcStage}/{state.lastDelta.arcTotal}
+              {state.lastDelta.arcStage >= state.lastDelta.arcTotal ? "・落幕" : "・未完"}
+            </p>
+          </div>
+          <div className="mt-2 flex gap-1.5" aria-hidden>
+            {Array.from({ length: state.lastDelta.arcTotal }, (_, i) => (
+              <span key={i} className="h-1.5 flex-1 rounded-full"
+                style={{
+                  background: i < (state.lastDelta?.arcStage ?? 0)
+                    ? "linear-gradient(90deg,#e04a3a,#ffd75e)" : "rgba(255,255,255,0.14)",
+                }} />
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] text-[var(--dim)]">
+            {state.lastDelta.arcStage >= state.lastDelta.arcTotal
+              ? "大事件落幕：連戰蓄勢一次結算，造化灌體連破、歲月閉關補跳，決戰大獎已入帳——下一場連戰正在醞釀。"
+              : "連戰鎖境中：境界鎖定、本集只跨數日，修為戰意蓄勢壓而不發——決戰大勝後一次灌體連破。拍賣/賭石/渡劫順延至決戰後，宿敵只會混入敵方陣營，專心連戰。"}
+          </p>
+        </div>
+      ) : null}
+      {(() => {
+        const ready = readyEvolutions(state);
+        if (!ready.length) return null;
+        const first = ready[0] as { label: string; next: string; where: string };
+        return (
+          <button type="button" onClick={props.onOpenBag}
+            aria-label={`進化材料已齊：${first.label}可進化為${first.next}，去${first.where}進化`}
+            className="notice-in mt-3 w-full rounded-xl border border-[rgba(255,200,60,0.65)] bg-[rgba(255,190,40,0.12)] px-3.5 py-2.5 text-left text-sm font-bold text-[#ffe9a8]">
+            🧬 進化材料已齊：「{first.label}」可進化為「{first.next}」{ready.length > 1 ? `等 ${ready.length} 件` : ""}——點我去{first.where}進化，形態與台詞都會變
+          </button>
+        );
+      })()}
       <article key={state.turn}
-        className={`story-in mt-3 rounded-2xl border p-5 ${paper ? "novel-paper border-[#d8c49a] bg-[#f3e9d2] text-[#2b2118] shadow-[inset_0_0_40px_rgba(160,120,60,0.18)]" : "border-[var(--border)] bg-[var(--surface)]"}`}
+        className={`story-in mt-3 rounded-2xl border p-5 ${paper ? "novel-paper border-[#d8c49a] bg-[#f3e9d2] text-[#2b2118] shadow-[inset_0_0_40px_rgba(160,120,60,0.18)]" : isArc ? "arc-frame" : "border-[var(--border)] bg-[var(--surface)]"}`}
         aria-label={`第${state.turn}集劇情正文`}>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className={`font-display text-xl font-black tracking-wide ${paper ? "text-[#5a3d12]" : "text-[var(--accent)]"}`}>
-              第{state.turn}集・{eventName}
+            <h2 className={`font-display font-black tracking-wide ${isArcFinale ? "text-2xl" : "text-xl"} ${paper ? (isArc ? "text-[#8a2a12]" : "text-[#5a3d12]") : isArc ? "text-[#ffb3a3]" : "text-[var(--accent)]"}`}>
+              第{state.turn}集・{arcChapter || eventName}
             </h2>
             <p className={`mt-0.5 text-xs ${paper ? "text-[#8a7350]" : "text-[var(--dim)]"}`}>
               {state.name}・{realmName(state.realmIdx)}・{state.age}歲
               {state.lastDelta?.timeLabel ? `・本集歲月 ${state.lastDelta.timeLabel}` : ""}
+              {state.lastDelta?.arcLocked ? "・🔒 連戰鎖境・蓄勢中" : isArcFinale ? "・🏆 蓄勢一次結算" : ""}
             </p>
           </div>
           <div className="flex shrink-0 gap-1.5">
@@ -2691,6 +3292,7 @@ function PrepScreen(props: {
                     <span className="shrink-0 text-[11px] text-[var(--dim)]">{item.rarity}・{item.type}{isUniqueItem(item) ? "・唯一" : ""}・{broken ? "🔧 損壞待修・先去背包修復" : consumable ? "消耗" : `祭出扣耐久・戰力 ${effPower(item)}`}</span>
                   </span>
                   <span className="mt-1 block text-xs text-[var(--dim)]">{item.desc}</span>
+                  <AffixChips item={item} compact />
                   <DurabilityBar item={item} />
                 </button>
               );
@@ -2858,6 +3460,11 @@ function DrawResultModal(props: { drawn: Item[]; copied: boolean; notices: strin
                       : item.autoUsed ? `💊 ${item.autoEffect}`
                       : `戰力 ${effPower(item)}${item.maxDurability > 0 ? `・耐久 ${item.maxDurability}` : ""}`}
                   </p>
+                  {item.affixes.length > 0 && (
+                    <p className="pt-0.5 text-[9px] font-bold leading-tight text-[#ffd75e]">
+                      ✦ {item.affixes.map((a) => a.label).join("・")}
+                    </p>
+                  )}
                 </div>
               );
             })}
@@ -2890,6 +3497,7 @@ function ItemCard({ item, index, big }: { item: Item; index: number; big?: boole
         {item.name}
       </p>
       <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--dim)]">{item.desc}</p>
+      <span className="flex justify-center"><AffixChips item={item} compact /></span>
       {item.autoUsed || item.autoKind === "overflow" ? (
         <p className="mt-2 rounded-md bg-[rgba(63,216,199,0.14)] px-2 py-1 text-[11px] font-bold text-[var(--jade)]">
           {item.autoKind === "decompose" ? `♻️ 已自動分解：${item.autoEffect}`
@@ -2900,6 +3508,11 @@ function ItemCard({ item, index, big }: { item: Item; index: number; big?: boole
         </p>
       ) : (
         <>
+          {item.autoKind === "awaken" && (
+            <p className="mt-2 rounded-md bg-[rgba(255,200,60,0.16)] px-2 py-1 text-[11px] font-bold text-[#ffd75e]">
+              {item.autoEffect}
+            </p>
+          )}
           <p className="mt-2 text-[11px] text-[var(--dim)]">
             戰力 {effPower(item)}
             {isUniqueItem(item) ? "・唯一道具" : ""}
@@ -2924,6 +3537,8 @@ function BagTab(props: {
   onUseAll: () => void; usingAll: boolean;
   onToggleAutoUse: (v: boolean) => void;
   onRepair: (id: string) => void; repairing: boolean;
+  onRerollAffix: (itemId: string, affixIndex: number) => void; rerolling: boolean;
+  onEvolve: (item: Item) => void; evolving: boolean;
 }) {
   const { state } = props;
   const [filter, setFilter] = useState<BagFilter>("全部");
@@ -2983,6 +3598,28 @@ function BagTab(props: {
           🔧 有 {brokenCount} 件裝備損壞待修（耐久歸零不會消失、等級保留）——在下方卡片花靈石修復回滿，戰力立刻恢復生效。
         </p>
       )}
+
+      <div className="sys-frame mt-3 rounded-2xl p-3.5" aria-label="進化材料">
+        <p className="font-display font-black text-[var(--accent)]">🧬 進化材料</p>
+        <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+          寶品以上法寶/功法/靈寵各有進化鏈（如祖龍幼崽吃精血→真龍→祖龍），材料只由大事件決戰掉落；材料齊了在下方卡片點進化，形態、台詞與戰力一起變，下一集劇情點名新形態。
+        </p>
+        <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          {(Object.keys(EVO_MATERIALS) as EvoMaterialKind[]).map((k) => (
+            <div key={k} className="rounded-lg bg-black/35 px-2 py-2 text-center"
+              aria-label={`${EVO_MATERIALS[k].label} ${state.evoMaterials[k]} 件，${EVO_MATERIALS[k].desc}`}>
+              <p className="text-lg leading-none" aria-hidden>{EVO_MATERIALS[k].icon}</p>
+              <p className="mt-1 text-[11px] font-bold">{EVO_MATERIALS[k].label} x{state.evoMaterials[k]}</p>
+              <p className="text-[10px] text-[var(--dim)]">{EVO_MATERIALS[k].desc}</p>
+            </div>
+          ))}
+        </div>
+        {readyEvolutions(state).length > 0 && (
+          <p className="mt-2 rounded-lg bg-[rgba(255,200,60,0.14)] px-2.5 py-1.5 text-xs font-bold text-[#ffe9a8]">
+            ✨ 材料已齊：{readyEvolutions(state).map((r) => `「${r.label}」→「${r.next}」`).join("、")}
+          </p>
+        )}
+      </div>
 
       <div className="jade-frame mt-3 rounded-2xl bg-[rgba(63,216,199,0.06)] p-3.5" aria-label="靈根狀態">
         <p className="font-display font-black text-[var(--jade)]">
@@ -3067,6 +3704,65 @@ function BagTab(props: {
                   </span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">{item.desc}</p>
+                <AffixChips item={item} />
+                {evoEligibleItem(item) && (() => {
+                  const chain = evoChainFor(item.baseName || item.name) as EvoChainClient;
+                  const stage = evoStageOf(item);
+                  const cost = evoCost(chain, stage);
+                  const afford = evoAffordable(state, chain, stage);
+                  const missing = cost.filter((c) => state.evoMaterials[c.kind] < c.count);
+                  return (
+                    <div className="mt-2 rounded-xl border border-[rgba(255,200,60,0.45)] bg-[rgba(255,190,40,0.07)] px-2.5 py-2"
+                      aria-label={`${item.name}進化路線，${stage}階`}>
+                      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-relaxed">
+                        <span aria-hidden>{chain.icon}</span>
+                        {chain.forms.map((f, fi) => (
+                          <span key={f} className="flex items-center gap-1.5">
+                            {fi > 0 && <span className="text-[var(--dim)]" aria-hidden>→</span>}
+                            <span className={fi === stage
+                              ? "rounded bg-[rgba(255,200,60,0.25)] px-1.5 py-0.5 font-black text-[#ffd75e]"
+                              : fi < stage ? "font-bold text-[var(--jade)]" : "text-[var(--dim)]"}>
+                              {f}{fi === stage ? "・當前" : ""}
+                            </span>
+                          </span>
+                        ))}
+                      </p>
+                      <p className="mt-1 text-[11px] text-[var(--dim)]">
+                        {stage >= 2
+                          ? `🏆 終極形態・${evoBonusLabel(chain, stage)}・戰力倍率 x1.32（不破品級階梯）`
+                          : <>下一階「{chain.forms[stage + 1]}」・需要 {evoCostLabel(cost)}・進化後 {evoBonusLabel(chain, stage + 1)}・戰力 x{stage === 0 ? "1.15" : "1.32"}・耐久補滿＋必覺醒詞綴</>}
+                      </p>
+                      {stage < 2 && (
+                        <button type="button" disabled={props.evolving || !afford}
+                          onClick={() => props.onEvolve(item)}
+                          aria-label={afford
+                            ? `進化${item.name}為${chain.forms[stage + 1]}，消耗${evoCostLabel(cost)}`
+                            : `${item.name}進化材料不足，還差${missing.map((c) => `${EVO_MATERIALS[c.kind].label} ${c.count - state.evoMaterials[c.kind]} 件`).join("、")}，大事件決戰掉落`}
+                          className="font-display mt-2 w-full rounded-lg bg-[var(--accent)] py-2.5 text-sm font-black leading-normal text-[var(--on-accent)] disabled:opacity-40">
+                          {afford
+                            ? `🧬 進化為「${chain.forms[stage + 1]}」（${evoCostLabel(cost)}）`
+                            : `🧬 進化還差 ${missing.map((c) => `${EVO_MATERIALS[c.kind].icon}${EVO_MATERIALS[c.kind].label} x${c.count - state.evoMaterials[c.kind]}`).join("＋")}・決戰掉落`}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+                {item.affixes.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {item.affixes.map((a, ai) => {
+                      const price = rerollAffixPrice(state, item);
+                      const afford = state.spiritStones >= price;
+                      return (
+                        <button key={a.id} type="button" disabled={props.rerolling || !afford}
+                          onClick={() => props.onRerollAffix(item.id, ai)}
+                          aria-label={`洗鍊${item.name}的詞綴${a.label}，需要${price}靈石，重擲隨機流派`}
+                          className="rounded-md border border-[rgba(232,182,76,0.5)] px-2 py-1 text-[11px] font-bold text-[var(--accent)] disabled:opacity-40">
+                          🔥 洗鍊【{a.label}】💎{price.toLocaleString("zh-TW")}{afford ? "" : `・還差 ${(price - state.spiritStones).toLocaleString("zh-TW")}`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 <DurabilityBar item={item} />
                 {item.type === "靈寵" && (
                   <p className="mt-1 text-[11px] text-[var(--dim)]">
@@ -3168,45 +3864,91 @@ function TasksTab({ state }: { state: GameState }) {
 
 // ---------- 紀錄 ----------
 
-function LogTab({ log, state }: { log: GameData["log"]; state: GameState }) {
-  const collected = new Map(state.protoCollection.map((e) => [e.name, e.strength]));
+function LogTab({ log, state, onEvolvePassive, evolving, onRebirth, rebirthBusy }: {
+  log: GameData["log"]; state: GameState;
+  onEvolvePassive: (name: string, stage: number) => void; evolving: boolean;
+  onRebirth: (mode: RebirthMode, origin: string | null, systemType: string | null) => void; rebirthBusy: boolean;
+}) {
+  const collected = new Map(state.protoCollection.map((e) => [e.name, e]));
   return (
     <section className="mt-4" aria-label="劇情紀錄">
       <p className="font-display text-lg font-black">🗂 劇情紀錄</p>
+      <RebirthPanel state={state} busy={rebirthBusy} onRebirth={onRebirth} />
       <div className="sys-frame mt-3 rounded-2xl p-4" aria-label="專屬被動寶物牆">
         <div className="flex items-baseline justify-between gap-2">
           <p className="font-display text-lg font-black text-[var(--accent)]">✦ 專屬被動寶物牆</p>
           <p className="text-sm font-black text-[#ffd75e]">{collected.size}/{EXCLUSIVE_CATALOG.length}</p>
         </div>
-        <p className="mt-0.5 text-xs text-[var(--dim)]">抽卡池抽不到、不佔背包、獲得即永久生效，唯一不可重複。拍賣會與賭石限定。</p>
+        <p className="mt-0.5 text-xs text-[var(--dim)]">抽卡池抽不到、不佔背包、獲得即永久生效，唯一不可重複。拍賣會與賭石限定。已收集者可用大事件決戰掉落的材料進化，被動值每階 +25%。</p>
         <div className="mt-2.5 h-2.5 overflow-hidden rounded-full border border-[rgba(232,182,76,0.4)] bg-black/60" aria-label={`收集進度 ${collected.size}/${EXCLUSIVE_CATALOG.length}`}>
           <div className="h-full rounded-full bg-gradient-to-r from-[#b97f1e] via-[var(--accent)] to-[#ffe9a8] transition-all duration-700"
             style={{ width: `${(collected.size / EXCLUSIVE_CATALOG.length) * 100}%` }} />
         </div>
         <div className="mt-3 grid grid-cols-3 gap-2">
           {EXCLUSIVE_CATALOG.map((c) => {
-            const strength = collected.get(c.name);
-            const owned = strength !== undefined;
+            const entry = collected.get(c.name);
+            const strength = entry?.strength;
+            const owned = entry !== undefined;
+            const chain = evoChainFor(c.name);
+            const stage = entry ? evoStageOf(entry) : 0;
+            const cost = chain ? evoCost(chain, stage) : [];
+            const afford = chain ? evoAffordable(state, chain, stage) : false;
             const style = RARITY_STYLE[c.rarity] ?? RARITY_STYLE["寶品"] as { text: string; border: string; bg: string };
             return (
               <div key={c.name}
                 className={`rounded-xl border p-2.5 text-center ${owned ? "" : "opacity-45 saturate-0"}`}
                 style={{ borderColor: owned ? style.border : "var(--border)", background: owned ? `linear-gradient(170deg, ${style.bg}, rgba(0,0,0,0.45))` : "rgba(0,0,0,0.3)" }}
-                aria-label={`${c.name}，${owned ? `已收集，被動${c.passiveLabel}${strength < 1 ? "（搶奪半效）" : ""}` : "尚未收集"}`}>
+                aria-label={`${c.name}，${owned ? `已收集，當前形態${chain?.forms[stage] ?? c.name}進化${stage}階，被動${c.passiveLabel}${(strength ?? 1) < 1 ? "（搶奪半效）" : ""}` : "尚未收集"}`}>
                 <p className="text-3xl" aria-hidden>{owned ? c.icon : "❓"}</p>
-                <p className="font-display mt-1 text-[13px] font-black leading-snug" style={{ color: owned ? style.text : "var(--dim)" }}>
-                  {owned ? c.name : "？？？"}
+                <p className="font-display mt-1 break-words text-[13px] font-black leading-snug" style={{ color: owned ? style.text : "var(--dim)" }}>
+                  {owned ? (chain?.forms[stage] ?? c.name) : "？？？"}
                 </p>
                 <p className="mt-0.5 text-[10px] tracking-widest" style={{ color: owned ? style.text : "var(--dim)" }}>{c.rarity}・{c.source}</p>
                 <p className={`mt-1 text-[11px] font-bold leading-snug ${owned ? "text-[var(--jade)]" : "text-[var(--dim)]"}`}>
-                  {owned ? `${c.passiveLabel}${strength < 1 ? "（半效）" : ""}` : "尚未收集"}
+                  {owned ? `${c.passiveLabel}${(strength ?? 1) < 1 ? "（半效）" : ""}${stage > 0 ? `・進化${stage}階被動 +${stage * 25}%` : ""}` : "尚未收集"}
                 </p>
+                {owned && chain && (
+                  <>
+                    <p className="mt-1 break-words text-[10px] leading-snug text-[var(--dim)]">
+                      {chain.forms.map((f, fi) => fi === stage ? `【${f}】` : f).join(" → ")}
+                    </p>
+                    {stage < 2 ? (
+                      <button type="button" disabled={evolving || !afford}
+                        onClick={() => onEvolvePassive(c.name, stage)}
+                        aria-label={afford
+                          ? `進化${chain.forms[stage]}為${chain.forms[stage + 1]}，消耗${evoCostLabel(cost)}`
+                          : `${chain.forms[stage]}進化材料不足，需要${evoCostLabel(cost)}，大事件決戰掉落`}
+                        className="mt-2 w-full rounded-lg bg-[var(--accent)] px-1 py-2 text-[11px] font-black leading-snug text-[var(--on-accent)] disabled:opacity-40">
+                        {afford ? `🧬 進化「${chain.forms[stage + 1]}」` : `🧬 差 ${evoCostLabel(cost)}`}
+                      </button>
+                    ) : (
+                      <p className="mt-2 text-[11px] font-black text-[#ffd75e]">🏆 終極形態</p>
+                    )}
+                  </>
+                )}
               </div>
             );
           })}
         </div>
       </div>
       <RivalCard state={state} />
+      {state.arcHistory.length > 0 && (
+        <div className="arc-frame mt-3 rounded-2xl p-4" aria-label="大事件連戰紀錄">
+          <p className="font-display text-lg font-black text-[#ffb3a3]">⚔️ 大事件連戰紀錄</p>
+          <p className="mt-0.5 text-xs text-[var(--dim)]">跨 2-3 集的連戰大事件：連戰期間境界鎖定、每集只跨數日，修為蓄勢壓而不發，拍賣/賭石/機緣/渡劫順延至決戰後、宿敵融入敵方陣營不另佔集；對手逐集升級、獎勵梯度遞增，決戰大勝後造化灌體一次連破（天劫蓄勢待發、落幕後下一集才引動）、歲月閉關補跳，並有大獎、神器覺醒與進化材料（精血/龍珠/器靈碎片/道韻碎片）。</p>
+          <ul className="mt-2 grid gap-1.5 text-sm text-[#d8d2c2]">
+            {state.arcHistory.map((h) => <li key={h}>🏆 {h}</li>)}
+          </ul>
+        </div>
+      )}
+      {state.evoHistory.length > 0 && (
+        <div className="sys-frame mt-3 rounded-2xl p-4" aria-label="進化紀錄">
+          <p className="font-display text-lg font-black text-[var(--accent)]">🧬 進化紀錄</p>
+          <ul className="mt-2 grid gap-1.5 text-sm text-[#d8d2c2]">
+            {[...state.evoHistory].reverse().map((h) => <li key={h}>✨ {h}</li>)}
+          </ul>
+        </div>
+      )}
       {!log.length && <p className="mt-6 text-center text-sm text-[var(--dim)]">尚無劇情紀錄。</p>}
       <div className="mt-3 grid gap-3">
         {log.map((entry) => (
@@ -3221,14 +3963,31 @@ function LogTab({ log, state }: { log: GameData["log"]; state: GameState }) {
   );
 }
 
+// 連戰窗口：本集或下一集在連戰內，機緣互動一律不觸發（伺服器排程已順延至
+// 決戰後錯開，此為前端守衛，專心連戰）
+function arcBlocksStoryEvent(state: GameState): boolean {
+  const arc = state.eventArc;
+  if (!arc) return false;
+  const finale = arc.startTurn + arc.totalStages - 1;
+  return (state.turn >= arc.startTurn && state.turn <= finale)
+    || (state.turn + 1 >= arc.startTurn && state.turn + 1 <= finale);
+}
 // 劇情觸發判定：推進到拍賣排程集/坊市集自動進互動（拍賣優先），先離開延後一集
 function dueStoryEvent(state: GameState, deferred: Record<StoryEventKind, number>): StoryEventKind | null {
+  if (arcBlocksStoryEvent(state)) return null;
   if (state.protoAuction && state.turn + 1 >= state.protoAuction.eventTurn && state.turn >= deferred.auction) return "auction";
   if (state.nextStoneTurn > 0 && state.turn + 1 >= state.nextStoneTurn && state.turn >= deferred.stone
     && state.spiritStones >= 200 * (1 + majorOf(state.realmIdx))) return "stone";
   return null;
 }
 function storyEventPreview(state: GameState, deferred: Record<StoryEventKind, number>): string | null {
+  if (arcBlocksStoryEvent(state) && state.eventArc) {
+    const finale = state.eventArc.startTurn + state.eventArc.totalStages - 1;
+    const dueSoon = (state.protoAuction && state.protoAuction.eventTurn <= finale + 4)
+      || (state.nextStoneTurn > 0 && state.nextStoneTurn <= finale + 2);
+    if (dueSoon) return `⚔️ 連戰中：拍賣/賭石順延至決戰（第 ${finale} 集）後錯開，專心連戰`;
+    return null;
+  }
   const kind = dueStoryEvent(state, deferred);
   if (kind === "auction" && state.protoAuction)
     return `🔨 本次推進將進拍賣會：壓軸${state.protoAuction.rarity}「${state.protoAuction.itemName}」約需 💎 ${state.protoAuction.threshold.toLocaleString("zh-TW")}（你有 💎 ${state.spiritStones.toLocaleString("zh-TW")}）`;
@@ -3888,6 +4647,88 @@ function StoneOverlay(props: {
         {props.settling && <p className="mt-4 text-sm text-[var(--dim)]">🪨 結算中…</p>}
       </div>
       {debut && <DebutOverlay debut={debut} onClose={() => setDebut(null)} />}
+    </div>
+  );
+}
+
+
+// ---------- 神器進化全屏演出 ----------
+function EvolutionOverlay(props: { evolution: EvolutionResult; onClose: () => void }) {
+  const evo = props.evolution;
+  const [phase, setPhase] = useState(0); // 0 暗場心跳 1 材料光柱 2 新形態 3 台詞結算
+  useEffect(() => {
+    sfx.heartbeat(); vibrate([60, 80, 60]);
+    const t1 = window.setTimeout(() => { setPhase(1); sfx.charge(1.1); }, 900);
+    const t2 = window.setTimeout(() => { setPhase(2); sfx.fanfare(); vibrate([80, 50, 140]); }, 2100);
+    const t3 = window.setTimeout(() => { setPhase(3); sfx.stamp(); }, 3400);
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2); window.clearTimeout(t3); };
+  }, []);
+  const style = RARITY_STYLE[evo.rarity] ?? RARITY_STYLE["寶品"] as { text: string; border: string; bg: string };
+  return (
+    <div data-sfx-zone="custom" role="dialog" aria-label={`${evo.fromName}進化為${evo.toName}`}
+      className="fixed inset-0 z-[70] flex flex-col overflow-y-auto bg-[rgba(3,4,8,0.97)] px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(2rem,env(safe-area-inset-top))] [&>*]:shrink-0">
+      <div className="relative mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center text-center">
+        {phase >= 1 && (
+          <div aria-hidden className="debut-pillar pointer-events-none absolute left-1/2 top-0 h-full w-40 -translate-x-1/2 bg-gradient-to-b from-transparent via-[rgba(255,210,80,0.28)] to-transparent blur-md" />
+        )}
+        {phase >= 2 && (
+          <div aria-hidden className="debut-rays pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 opacity-25"
+            style={{ background: "repeating-conic-gradient(from 0deg, rgba(255,210,80,0.5) 0deg 6deg, transparent 6deg 18deg)", borderRadius: "50%" }} />
+        )}
+        <p className="font-display text-sm font-black tracking-[0.5em] text-[var(--dim)]">🧬 進 化</p>
+        {phase === 0 && (
+          <>
+            <p className="mt-8 text-7xl opacity-70" aria-hidden>{evo.icon}</p>
+            <p className="font-display mt-4 text-2xl font-black">{evo.fromName}</p>
+            <p className="mt-3 animate-pulse text-sm text-[var(--dim)]">血脈/器靈沸騰……形態正在蛻變</p>
+          </>
+        )}
+        {phase === 1 && (
+          <>
+            <p className="evo-old mt-8 text-7xl" aria-hidden>{evo.icon}</p>
+            <p className="font-display mt-4 text-2xl font-black text-[#ffd75e]">{evo.materialLabel}</p>
+            <p className="mt-3 text-sm text-[var(--dim)]">材料融入「{evo.fromName}」，舊形態消散——</p>
+          </>
+        )}
+        {phase >= 2 && (
+          <>
+            <p className="evo-icon relative mt-6 text-8xl" aria-hidden>{evo.icon}</p>
+            <p className="font-display relative mt-4 flex flex-wrap justify-center text-4xl font-black leading-tight" style={{ color: style.text }}
+              aria-label={`進化為${evo.toName}`}>
+              {[...evo.toName].map((ch, i) => (
+                <span key={i} className="debut-char" style={{ animationDelay: `${i * 0.14}s` }} aria-hidden>{ch}</span>
+              ))}
+            </p>
+            <p className="relative mt-2 text-sm font-bold text-[var(--jade)]">
+              {evo.rarity}・{evo.type}・進化{evo.stage}階{evo.stage >= 2 ? "・終極形態" : ""}
+            </p>
+          </>
+        )}
+        {phase >= 3 && (
+          <div className="relative mt-5 w-full">
+            <p className="font-display text-lg font-bold leading-relaxed text-[#ffe9a8]">{evo.line}</p>
+            <p className="mt-3 text-sm leading-relaxed text-[#d8d2c2]">{evo.desc}</p>
+            <div className="sys-frame mt-4 rounded-2xl p-3.5 text-left text-sm leading-relaxed">
+              <p>⚔️ 戰力 <span className="font-black">{formatPower(evo.powerBefore)}</span> → <span className="font-black text-[#ffd75e]">{formatPower(evo.powerAfter)}</span>
+                {evo.itemPowerAfter > 0 && <span className="text-[var(--dim)]">（本件 {evo.itemPowerBefore} → {evo.itemPowerAfter}）</span>}</p>
+              <p className="mt-1">🧬 {evo.bonusLabel}</p>
+              <p className="mt-1 text-[var(--dim)]">消耗 {evo.materialLabel}・下一集劇情將點名「{evo.toName}」登場</p>
+            </div>
+            <button type="button" onClick={props.onClose} autoFocus
+              aria-label={`確認進化完成，${evo.toName}登場`}
+              className="font-display mt-5 w-full rounded-xl bg-[var(--accent)] py-3.5 text-base font-black text-[var(--on-accent)]">
+              ✨ {evo.toName}・登場
+            </button>
+          </div>
+        )}
+        {phase < 3 && (
+          <button type="button" onClick={() => setPhase(3)}
+            aria-label="跳過進化演出，直接看結果"
+            className="mt-8 rounded-full border border-[var(--border)] px-4 py-2 text-xs text-[var(--dim)]">
+            跳過演出
+          </button>
+        )}
+      </div>
     </div>
   );
 }

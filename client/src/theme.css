@@ -98,6 +98,13 @@ body {
   box-shadow: 0 0 16px rgba(63,216,199,0.1), inset 0 0 20px rgba(63,216,199,0.04);
 }
 
+/* 大事件弧橫幅：戰火紅金框 */
+.arc-frame {
+  border: 1px solid rgba(224, 74, 58, 0.65);
+  background: linear-gradient(165deg, rgba(224,74,58,0.16), rgba(16,20,28,0.92) 45%, rgba(255,200,60,0.08));
+  box-shadow: 0 0 18px rgba(224,74,58,0.18), inset 0 0 24px rgba(224,74,58,0.06);
+}
+
 /* 抽卡翻牌 */
 @keyframes card-flip {
   0% { transform: perspective(600px) rotateY(90deg) scale(0.9); opacity: 0; }
@@ -288,3 +295,10 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .timing-ring,.cut-progress,.debut-pillar,.debut-char,.debut-stamp{animation:none}
 }
+
+/* 神器進化演出：光柱/形態爆發/逐字/印章 */
+@keyframes evo-icon { 0%{opacity:0;transform:scale(0.3) rotate(-10deg);filter:brightness(3)} 55%{opacity:1;transform:scale(1.25) rotate(3deg)} 100%{opacity:1;transform:scale(1);filter:brightness(1)} }
+.evo-icon { animation: evo-icon 0.9s cubic-bezier(0.2,0.8,0.3,1.25) both; }
+@keyframes evo-old { 0%{opacity:0.9;transform:scale(1);filter:blur(0)} 100%{opacity:0;transform:scale(1.6);filter:blur(8px)} }
+.evo-old { animation: evo-old 1.1s ease-in both; }
+@media (prefers-reduced-motion: reduce) { .evo-icon,.evo-old{animation:none} }
