@@ -492,8 +492,9 @@ export function App() {
     mutationFn: (args: { method: "hard" | "artifact" | "pill"; timingScore: number; perfectCount: number }) =>
       api.resolveTribulation(args),
     onSuccess: (r) => {
-      // 渡劫成功有專屬演出，抑制小層突破動畫重複觸發
+      // 渡劫成功有專屬演出，抑制小層突破動畫重複觸發（含先前排隊未播的過期動畫）
       prevRealmRef.current = r.state.realmIdx;
+      setBreakthroughAnim(null);
       setState(r.state);
       setTribResult(r.result);
       if (tribSnapRef.current) {
@@ -598,6 +599,9 @@ export function App() {
         scrollTop();
         fireOpening(`${r.state.name}-rebirth-${Date.now()}`);
       } else {
+        // 繼續修仙：飛升演出已是最高規格，不補播排隊的小層動畫
+        prevRealmRef.current = r.state.realmIdx;
+        setBreakthroughAnim(null);
         setState(r.state);
       }
     },
@@ -693,16 +697,22 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [decomposeNotice]);
 
-  // 小層突破全屏動畫：境界上升時觸發（首次載入不播；渡劫成功由 resolveTrib 抑制）
+  // 小層突破全屏動畫：境界上升時觸發（首次載入不播）。
+  // 演出互斥、最高規格優先：同集升到九層觸發渡劫（大境界）時只播渡劫專屬演出，
+  // 小層動畫不排隊——否則會被渡劫遮住、等渡劫結束關閉後補播過期的小境界動畫。
+  // 連破多層本來就只播一支（layers 帶層數）；層數資訊仍留在結算清單。
   const realmIdxNow = game.data?.state?.realmIdx ?? null;
+  const ascensionPendingNow = Boolean(game.data?.state?.ascensionChoicePending);
   useEffect(() => {
     if (realmIdxNow === null) { prevRealmRef.current = null; return; }
     const prev = prevRealmRef.current;
     prevRealmRef.current = realmIdxNow;
+    // 渡劫/飛升重生選擇都是最高規格演出：小層動畫直接清除，不留到演出結束補播
+    if (pendingTribNow || tribResult || ascensionPendingNow) { setBreakthroughAnim(null); return; }
     if (prev !== null && realmIdxNow > prev && !showPrologue) {
       setBreakthroughAnim({ realmIdx: realmIdxNow, layers: realmIdxNow - prev });
     }
-  }, [realmIdxNow, showPrologue]);
+  }, [realmIdxNow, showPrologue, pendingTribNow, tribResult, ascensionPendingNow]);
 
   if (game.isPending) {
     return (
@@ -835,7 +845,7 @@ export function App() {
           onContinue={() => ascension.mutate({ choice: "continue" })}
           onRebirth={(mode, origin, systemType) => ascension.mutate({ choice: "rebirth", mode, origin, systemType })} />
       )}
-      {breakthroughAnim && state && !showPrologue && !storyEvent && !state.pendingTribulation && !tribResult && (
+      {breakthroughAnim && state && breakthroughAnim.realmIdx === state.realmIdx && !showPrologue && !storyEvent && !state.pendingTribulation && !tribResult && !state.ascensionChoicePending && (
         <BreakthroughOverlay
           realmIdx={breakthroughAnim.realmIdx} layers={breakthroughAnim.layers}
           power={powerOf(state)}
