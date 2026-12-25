@@ -402,8 +402,8 @@ protoContribution: z.object({
 cult: z.number().default(0), stones: z.number().default(0),
 rep: z.number().default(0), episodes: z.number().default(0),
 }).default({ cult: 0, stones: 0, rep: 0, episodes: 0 }),
-// 現身份稱號＋情報落後：稱號隨路線/宗門/大境界更新；變更後 2 集內對手可誤稱舊身份
-// 並在交鋒後驚覺（情報未傳開），之後強制新身份、消毒攔截舊稱號，不清預生成緩衝
+// 現身份稱號＋身份未傳開：稱號隨路線/宗門/大境界更新；變更後 2 集內對手可誤稱舊身份
+// （反應走 identityLagReaction 情境池），之後強制新身份、消毒攔截舊稱號，不清預生成緩衝
 identityTitle: z.string().default(""),
 identityPrevTitle: z.string().default(""),
 identityChangedTurn: z.number().default(0),
@@ -495,7 +495,7 @@ const name = realmMajorName(majorOf(idx));
 return name.includes("重天") ? name : `${name}期`;
 }
 // 程式端消毒（零生成成本、百分百生效）：模型若仍寫出精確層數，規則替換成
-// 大境界/模糊說法。宿敵集信息差（低估一境→驚覺真境界）只涉大境界，不受影響。
+// 大境界/模糊說法。反派明知主角大境界、反應走情境池輪換，不寫低估境界。
 const REALM_WORDS = "煉氣|練氣|築基|金丹|元嬰|化神|煉虛|合體|大乘|渡劫|真仙|金仙|太乙|大羅|準聖|聖人|天道";
 function sanitizeRealmText(text: string): string {
 return text
@@ -517,11 +517,11 @@ if (state.route === "魔修") return "正派追殺者與魔道同門";
 return enemyOf(state.realmIdx);
 }
 
-// ---------- 現身份稱號＋情報落後機制 ----------
+// ---------- 現身份稱號＋身份未傳開機制 ----------
 // 出身只在前 3 集進提示詞；之後對手認的是現身份（宗門職位/魔道位階/散修名號，
 // 隨大境界升格）。身份變更不清除預生成緩衝：變更後 2 集內允許對手誤稱舊身份
-// 開場、交鋒後驚覺「情報未傳開」——時差變劇情；第 3 集起強制新身份，
-// 消毒層把殘留舊稱號直接換成現身份，零等待、零重生。
+// 開場（反應走 identityLagReaction 情境池輪換，禁用「情報有誤」原句）；
+// 第 3 集起強制新身份，消毒層把殘留舊稱號直接換成現身份，零等待、零重生。
 const ORTHODOX_RANKS = ["外門弟子", "內門弟子", "核心弟子", "長老", "太上長老", "老祖", "鎮宗老祖", "傳說老祖", "近仙老祖",
 "飛昇仙人", "金仙老祖", "太乙仙尊", "大羅仙尊", "準聖", "聖人", "天道主宰"] as const;
 const DEMON_RANKS = ["魔修弟子", "魔修執事", "魔修護法", "長老", "太上長老", "魔尊", "鎮宗魔尊", "傳說魔尊", "近仙魔尊",
@@ -571,15 +571,69 @@ best ? `鎮包之寶「${best.name}」引來的覬覦` : "身懷機緣引來的�
 ];
 return pool[targetTurn % pool.length] ?? pool[0] as string;
 }
+// 反派反應情境池（2026-12-25 用戶定案）：突破弧後新境界公開、主角大境界人盡皆知，
+// 不再有「看不到大境界」——禁用「情報有誤」原句與低估境界套路。情報落後只剩身份
+// 升格未傳開的 2 集窗口；其餘情境分組輪換（一般對手/突破後挑戰者/宿敵破防），
+// 索引綁單調計數（集數/打臉次數），相鄰集不重複同一反應，預生成與緩衝集不撞。
+const pickBy = (pool: readonly string[], n: number): string =>
+pool[((n % pool.length) + pool.length) % pool.length] ?? pool[0] as string;
+// 身份未傳開（僅升格後 2 集）：認錯人/舊稱號嘴硬/低估底牌/靠山未到/傳聞質疑/勢利改口
+function identityLagReaction(state: GameState, targetTurn: number): string {
+const prev = state.identityPrevTitle;
+const title = state.identityTitle;
+return pickBy([
+`對手開場誤稱舊身份「${prev}」，交鋒後才認出是同一人，台詞往「等等，你是……？」震驚身份躍升`,
+`對手明知升格還故意用舊稱號「${prev}」貶低主角，被鎮壓後當眾改口尊稱「${title}」`,
+`對手認得新身份卻以為只是名頭大、底蘊淺，試探出手才發現主角底牌深不可測`,
+`對手以為主角靠山不在場想佔便宜，結果主角一人碾壓全場，靠山根本不用到`,
+`對手只聽過升格傳聞、當眾質疑真偽，主角威壓一放，傳聞當場被證實還說輕了`,
+`對手開場用舊身份冷嘲，交鋒後立刻勢利改口巴結、與同夥撇清關係倒戈`,
+], targetTurn);
+}
+// 一般對手（明知主角身份與大境界）：嘴硬/搬靠山/試探底線/倒戈/酸話/強撐
+const FOE_REACTIONS = [
+"對手明知主角境界仍嘴硬逞強，交鋒吃癟後還硬撐場面放狠話",
+"對手搬出背後靠山壯膽叫陣，靠山名頭被主角一句話壓回去",
+"對手先派小弟試探主角底線，試探的人被一招鎮壓才慌了手腳",
+"對手陣營有人見勢不妙當場倒戈獻寶，與領頭者撇清關係",
+"對手酸主角靠機緣堆境界、根基不穩，交鋒後被實力打臉閉嘴",
+"對手強撐體面維持排場，台詞越說越抖、底牌一張張被逼出來",
+] as const;
+// 突破後挑戰者（明知已突破）：根基未穩/搬同境靠山/假意道賀探虛實/趁虛/倒戈/嫉妒
+const POST_BREAKTHROUGH_REACTIONS = [
+"挑戰者明知主角已突破，嘴硬說剛突破根基未穩、正是下手時機",
+"挑戰者搬出自家同境老祖壯膽，說同境之間主角未必佔便宜",
+"挑戰者假意道賀探主角虛實，話裡藏刀試探底線，被一眼看穿",
+"挑戰者以為主角渡劫後虛弱想趁虛而入，結果威壓比渡劫前更盛",
+"挑戰者陣營有人當場倒戈改口稱頌，領頭者被晾在原地社死",
+"挑戰者嫉妒酸話說主角靠丹藥機緣堆境界，被新境界實力當場打臉",
+] as const;
+// 宿敵破防（依打臉次數輪換，每次回歸換一種崩法）：嫉妒/強撐/搬老祖/求饒未遂/酸葡萄/自欺/失態
+const RIVAL_BREAKDOWN_REACTIONS = [
+"她/他嫉妒破防，台詞往「憑什麼又是你」失態質問，體面全失",
+"她/他強撐場面維持排場，躲在外援身後台詞越說越抖",
+"她/他撂話回去搬更強的靠山老祖，下次要讓主角跪著求饒",
+"她/他一度想認慫求饒，又被外援瞪回去，硬著頭皮繼續叫囂",
+"她/他酸葡萄說主角靠機緣不算真本事，被實力打臉後啞口無言",
+"她/他自欺欺人說這次是自己沒出全力、是讓著主角，圍觀者嗤笑",
+"她/他當眾失態社死，口頭禪說到一半卡住，狼狽得說不出完整狠話",
+] as const;
+const rivalBreakdownReaction = (faceSlaps: number): string =>
+pickBy(RIVAL_BREAKDOWN_REACTIONS, faceSlaps);
+// 禁用原句消毒：模型/舊緩衝殘留「情報有誤」一律換成輪換的震驚台詞，零生成成本
+const BANNED_LINE_REPLACEMENTS = ["這威壓……遠超傳聞", "傳聞根本沒說你強到這地步", "你藏得好深", "這底牌……聞所未聞"] as const;
+function sanitizeBannedLines(text: string, turn: number): string {
+return text.replaceAll("情報有誤", pickBy(BANNED_LINE_REPLACEMENTS, turn));
+}
 function identityBrief(state: GameState, targetTurn: number): string {
 syncIdentity(state);
 const title = state.identityTitle;
 if (targetTurn <= 3) return `出身「${state.origin}」，現身份「${title}」`;
 if (identityLagActive(state, targetTurn)) {
-return `現身份「${title}」（情報未傳開：對手開場可誤稱舊身份「${state.identityPrevTitle}」嘲諷，交鋒後必須驚覺現身份、情報有誤；嘲諷素材用${mockeryMaterial(state, targetTurn)}，勿再提更早的出身）`;
+return `現身份「${title}」（身份未傳開：${identityLagReaction(state, targetTurn)}；嘲諷素材用${mockeryMaterial(state, targetTurn)}，勿再提更早的出身，禁用「情報有誤」台詞）`;
 }
 const stale = state.identityPrevTitle || state.origin;
-return `現身份「${title}」（情報已傳開：禁止稱主角為「${stale}」、禁止提開局出身，對手認現身份；嘲諷素材本集用${mockeryMaterial(state, targetTurn)}）`;
+return `現身份「${title}」（身份與大境界人盡皆知：禁止稱主角為「${stale}」、禁止提開局出身、禁止情報落後/低估境界台詞；${pickBy(FOE_REACTIONS, targetTurn)}；嘲諷素材本集用${mockeryMaterial(state, targetTurn)}）`;
 }
 // 消毒攔截：情報落後期滿後，緩衝集/模型殘留的舊稱號直接換成現身份
 function sanitizeIdentityText(text: string, state: GameState, targetTurn: number): string {
@@ -718,35 +772,32 @@ const moodLine = r.faceSlaps === 0 ? "輕蔑羞辱主角"
 : r.faceSlaps <= 2 ? "不甘放狠話"
 : r.faceSlaps <= 4 ? "不敢置信聲音發抖"
 : "悔恨交加";
-// A 信息差只在宿敵集用：對手情報落後，開場低估主角一個大境界，
-// 交鋒後驚覺真境界——預生成時差造成的舊境界由此變成劇情設計而非破綻。
-const heroMajor = majorOf(state.realmIdx);
-const underestimated = heroMajor > 0
-? `情報落後以為主角只是${realmMajorName(heroMajor - 1)}期，開場台詞照此低估嘲諷，交鋒後驚覺主角已是${realmMajorName(heroMajor)}期、情報有誤`
-: "以為主角還是任人拿捏的廢柴，交鋒後驚覺這等修為深不可測";
+// 明知主角大境界（突破公開、無看不到境界問題）：宿敵反應改破防池輪換，
+// 依打臉次數索引，每次回歸換一種崩法，不再低估境界/情報落後。
+const breakdown = rivalBreakdownReaction(r.faceSlaps);
 // 宿敵融入大事件：回歸排程撞連戰時不另開一集，改當敵方陣營一員放話助陣被打臉
 const arcPlanForRival = arcPlanRaw(state, targetTurn);
 if (!first && arcPlanForRival) {
 const campFinal = isRivalFinalAppearance(state);
 return campFinal
 ? `宿敵融入敵方陣營（勿換人、不另開戰場）：「${r.name}」${majorRealmName(r.realmIdx)}混在「${arcPlanForRival.arc.title}」敵方陣營中，口頭禪「${r.catchphrase}」，${r.signature}。她/他境界停滯、與主角差距如天塹，陣營眾人見勢不妙撇清關係，她/他悔恨交加被主角氣勢壓得跪伏，望背影黯然退場——此後不再回歸。篇幅一段即可，不搶連戰主線。${memoryLine}`
-: `宿敵融入敵方陣營（勿換人、不另開戰場）：${r.archetype}「${r.name}」${majorRealmName(r.realmIdx)}混在「${arcPlanForRival.arc.title}」敵方陣營中，躲在外援「${r.nextAid}」身後放狠話助陣，口頭禪「${r.catchphrase}」，${r.signature}，已被打臉${r.faceSlaps}次。${underestimated}；交鋒波及之下她/他與外援一起被當眾打臉，望主角背影咬牙。篇幅一段即可，不搶連戰主線、勿寫成獨立宿敵集。${memoryLine}`;
+: `宿敵融入敵方陣營（勿換人、不另開戰場）：${r.archetype}「${r.name}」${majorRealmName(r.realmIdx)}混在「${arcPlanForRival.arc.title}」敵方陣營中，躲在外援「${r.nextAid}」身後放狠話助陣，口頭禪「${r.catchphrase}」，${r.signature}，已被打臉${r.faceSlaps}次。她/他明知主角境界、靠陣營撐場；交鋒波及之下她/他與外援一起被當眾打臉，${breakdown}，望主角背影咬牙。篇幅一段即可，不搶連戰主線、勿寫成獨立宿敵集。${memoryLine}`;
 }
 if (first) return `宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。她/他${moodLine}，主角覺醒當場打臉，她/他狼狽退場「你給我等著」，望主角背影咬牙。${memoryLine}`;
-if (r.faceSlaps === 0) return `新宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。初登場自恃身份修為輕蔑羞辱主角，${underestimated}；交鋒被一招鎮壓打臉，她/他狼狽退場「你給我等著」，望主角背影咬牙。${memoryLine}`;
-if (isRivalFinalAppearance(state)) return `宿敵最後登場（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。她/他境界停滯在${majorRealmName(r.realmIdx)}再無寸進${r.boostReason ? `（靠「${r.boostReason}」速成的根基已崩壞）` : ""}，與主角差距如天塹，心知肚明不再低估。外援「${r.nextAid}」見勢不妙撇清關係，她/他悔恨交加、狠話說一半吞回去，不敢再叫囂，被主角氣勢壓得跪伏，望著主角背影黯然退場——此後不再回歸。寫出從不甘到絕望望塵莫及的心態崩塌。`;
+if (r.faceSlaps === 0) return `新宿敵登場（勿換人）：${r.archetype}「${r.name}」${r.relation}，${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。初登場明知主角境界、自恃身份底蘊輕蔑羞辱主角；交鋒被一招鎮壓打臉，${breakdown}，她/他狼狽退場「你給我等著」，望主角背影咬牙。${memoryLine}`;
+if (isRivalFinalAppearance(state)) return `宿敵最後登場（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}，口頭禪「${r.catchphrase}」，${r.signature}。她/他境界停滯在${majorRealmName(r.realmIdx)}再無寸進${r.boostReason ? `（靠「${r.boostReason}」速成的根基已崩壞）` : ""}，與主角差距如天塹，心知肚明不再嘴硬逞強。外援「${r.nextAid}」見勢不妙撇清關係，她/他悔恨交加、狠話說一半吞回去，不敢再叫囂，被主角氣勢壓得跪伏，望著主角背影黯然退場——此後不再回歸。寫出從不甘到絕望望塵莫及的心態崩塌。`;
 // 叫囂合理化：本人永遠慢主角約一個大境界，自知不敵不敢親自出手，
 // 敢放狠話全靠身後外援靠山（修為約與主角同境）撐場。
 const aidRealm = majorRealmName(Math.max(r.realmIdx, state.realmIdx - 3));
 const identityLine = targetTurn > 3 && identityLagActive(state, targetTurn)
-? `她/他情報未更新，開場誤稱主角舊身份「${state.identityPrevTitle}」，交鋒後驚覺主角已是「${state.identityTitle}」、消息還沒傳到她/他耳裡。`
+? `她/他還沒聽說主角升格，開場誤稱舊身份「${state.identityPrevTitle}」，交鋒後改口現身份「${state.identityTitle}」。`
 : targetTurn > 3
 ? `她/他認主角現身份「${state.identityTitle}」，禁止再拿開局出身羞辱，嘲諷改用${mockeryMaterial(state, targetTurn)}。`
 : "";
 const boostText = r.boostReason
 ? `她/他靠「${r.boostReason}」速成至${majorRealmName(r.realmIdx)}，根基虛浮、戰力打折，主角一眼看穿，台詞點破這點。`
 : "";
-return `宿敵回歸（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}，永遠慢主角約一個大境界、已被打臉${r.faceSlaps}次，口頭禪「${r.catchphrase}」，${r.signature}。${identityLine}${boostText}她/他自知不敵不敢親自出手，只躲在外援「${r.nextAid}」（約${aidRealm}修為，是她/他敢叫囂的底氣）身後放狠話，${moodLine}；她/他與外援${underestimated}；外援囂張出手被一招鎮壓，她/他再被打臉，結尾一句望著主角背影望塵莫及。寫出她/他心態變化。${memoryLine}`;
+return `宿敵回歸（勿換人）：「${r.name}」${majorRealmName(r.realmIdx)}，永遠慢主角約一個大境界、已被打臉${r.faceSlaps}次，口頭禪「${r.catchphrase}」，${r.signature}。${identityLine}${boostText}她/他明知主角已是${majorRealmName(state.realmIdx)}、自知不敵不敢親自出手，只躲在外援「${r.nextAid}」（約${aidRealm}修為，是她/他敢叫囂的底氣）身後放狠話，${moodLine}；外援囂張出手被一招鎮壓，她/他再被打臉，${breakdown}，結尾一句望著主角背影望塵莫及。寫出她/他心態變化。${memoryLine}`;
 }
 // ---------- 開局序章（背景故事預設文本） ----------
 // 每種出身 5 篇內建文本隨機抽，只帶入主角名，宿敵用身分稱謂。序章是系統未覺醒的
@@ -2039,9 +2090,9 @@ const open = rival
 : `${stage}風起雲湧，${foe}當眾叫陣，台詞一句比一句難聽。`;
 const pools: Record<number, string[]> = {
 1: [
-`${open}圍觀者竊竊私語——誰都沒看出，你丹田裡那股圓滿的氣息正被你一寸寸壓回經脈深處，蓄勢待發。\n「就這點修為，也配站在這裡？」\n對手搶攻而至，你側身避開，反手一掌震退，力道收得恰到好處，只露三分。對手臉色驟變，祭出底牌再撲，你指尖輕點，底牌應聲而碎——偏偏你的氣息始終深不可測，誰也摸不透深淺。\n「不可能……情報有誤，這到底是什麼境界？」\n${foe}聲音發抖，狼狽退開。有老修士眯起眼睛，低聲道：「氣息內斂至此……此子在壓制修為，蓄勢一層，所圖甚大。」你垂眸斂息，轉身離去——契機還在掌心攥著，爆發之日，必連破數層。`,
+`${open}圍觀者竊竊私語——誰都沒看出，你丹田裡那股圓滿的氣息正被你一寸寸壓回經脈深處，蓄勢待發。\n「就這點修為，也配站在這裡？」\n對手搶攻而至，你側身避開，反手一掌震退，力道收得恰到好處，只露三分。對手臉色驟變，祭出底牌再撲，你指尖輕點，底牌應聲而碎——偏偏你的氣息始終深不可測，誰也摸不透深淺。\n「不可能……只露三分就震碎我的底牌？你藏得好深！」\n${foe}聲音發抖，狼狽退開。有老修士眯起眼睛，低聲道：「氣息內斂至此……此子在壓制修為，蓄勢一層，所圖甚大。」你垂眸斂息，轉身離去——契機還在掌心攥著，爆發之日，必連破數層。`,
 `${stage}風聲獵獵，${foe}帶人圍了上來，話裡話外都在試探你的底。你只是笑著退了半步，把丹田裡翻湧的圓滿氣息又往深處壓了壓，面上半點不露。\n「怎麼，怕了？怕了就跪下磕頭！」\n話音未落，對方已欺身而上。你抬手格開，掌風掃過，對方連退七步才站穩，虎口震得發麻。你卻收手站在原地，氣息平穩得像一潭死水，誰也看不出深淺。\n「你……你剛才那一掌，到底用了幾分力？」\n你沒有回答，轉身穿過人群。身後議論聲漸起——扮豬吃虎的第一層蓄勢，已經壓穩了。`,
-`消息傳得比風快，${stage}早已站滿看熱鬧的人，${foe}站在高處，居高臨下地打量你。你仰頭看向對方，丹田深處那股圓滿之力被你死死按住，連一絲威壓都不曾外洩。\n「九層圓滿而已，也敢來我面前晃？」\n對方縱身撲下，招式狠辣。你不退反進，肩膀一沉撞開攻勢，反手扣住對方手腕輕輕一送，對方便踉蹌著跌進人群，狼狽不堪。\n「情報上明明寫著只是九層圓滿……」\n你拍了拍衣袖上的灰，神色如常。九層圓滿不假——只是這圓滿，正在被你壓成一柄待出鞘的劍。`,
+`消息傳得比風快，${stage}早已站滿看熱鬧的人，${foe}站在高處，居高臨下地打量你。你仰頭看向對方，丹田深處那股圓滿之力被你死死按住，連一絲威壓都不曾外洩。\n「九層圓滿而已，也敢來我面前晃？」\n對方縱身撲下，招式狠辣。你不退反進，肩膀一沉撞開攻勢，反手扣住對方手腕輕輕一送，對方便踉蹌著跌進人群，狼狽不堪。\n「九層圓滿……怎麼會有這種威壓？」\n你拍了拍衣袖上的灰，神色如常。九層圓滿不假——只是這圓滿，正在被你壓成一柄待出鞘的劍。`,
 ],
 2: [
 `${open}話音未落，你經脈深處轟然一震——壓了多日的圓滿修為躁動起來，靈氣不受控地外溢，頭頂憑空捲起靈氣漩渦，衣袍無風自動。\n「這氣息……要突破了？」\n圍觀者齊齊後退。你咬牙強壓，額角青筋暴起，那股即將衝破境界的威壓外洩一瞬，震得對手膝蓋一軟、底牌脫手——下一瞬又被你硬生生按回丹田，異象驟然收斂，只剩滿地狼藉證明剛才發生過什麼。\n「剛才那一下……是錯覺嗎？」\n${foe}臉色慘白，聲音都在抖。老修士臉色凝重：「第二次了。修為躁動成這樣還壓得住，此子的根基深不可測——再壓一次，怕是天都要看不下去。」你吐出一口濁氣，轉身離去，丹田裡那股力量像困獸撞籠，蓄勢兩層，隨時可能壓不住。`,
@@ -2801,17 +2852,17 @@ const seed: EpisodeSeed = { event: "突破關卡", scene: stageFor(state), oppon
 return {
 seed, label: `${seedLabel(seed)}||bt:performance`,
 systemPrompt: BT_PERFORMANCE_SYSTEM_PROMPT,
-promptLine: `突破關卡集（${btArc.kind}）：五段弧依序寫——①接招：${enemyFor(state)}來襲叫陣，主角以圓滿修為接招、交鋒至少三回合；②契機：交鋒中氣息鬆動、頓悟契機已至（勿寫死當場或閉關，用「你早有準備」帶過突破方式）；③打臉：突破前先以舊境界越級鎮壓對手，圍觀震驚、對手心態崩塌；④突破：${btArc.kind}降臨考驗（勿寫精確層數、勿寫壓制蓄勢層數——演出集在契機標記當下就預生成、壓制幾層未定，蓄勢爆發由系統句補），主角必勝踏入${toMajorName}期，威壓席捲全場；⑤新境界：威壓之下眾人改口稱頌，結尾鉤子——有人明知主角已突破還敢來挑釁，或${enemyOf(btArc.toRealmIdx)}盯上了主角。`,
+promptLine: `突破關卡集（${btArc.kind}）：五段弧依序寫——①接招：${enemyFor(state)}來襲叫陣（${pickBy(["對手想趁突破前扼殺主角", "對手嫉妒契機、想搶奪這份機緣", "對手嘴硬說圓滿不算什麼、要當眾打碎契機", "對手搬出靠山壯膽來打斷突破"], btArc.performanceTurn)}），主角以圓滿修為接招、交鋒至少三回合；②契機：交鋒中氣息鬆動、頓悟契機已至（勿寫死當場或閉關，用「你早有準備」帶過突破方式）；③打臉：突破前先以舊境界越級鎮壓對手，圍觀震驚、對手心態崩塌；④突破：${btArc.kind}降臨考驗（勿寫精確層數、勿寫壓制蓄勢層數——演出集在契機標記當下就預生成、壓制幾層未定，蓄勢爆發由系統句補），主角必勝踏入${toMajorName}期，威壓席捲全場；⑤新境界：威壓之下眾人改口稱頌，結尾鉤子——有人明知主角已突破還敢來挑釁，或${enemyOf(btArc.toRealmIdx)}盯上了主角。`,
 };
 }
 const seed: EpisodeSeed = { event: "新境界立威", scene: stageFor({ ...state, realmIdx: btArc.toRealmIdx }), opponent: enemyOf(btArc.toRealmIdx), thrill };
 const rivalLine = state.rival
-? `宿敵「${state.rival.name}」混在挑戰者陣營中放狠話助陣，口頭禪「${state.rival.catchphrase}」，被新境界威壓當眾打臉、望背影咬牙，篇幅一段不搶立威主線。`
+? `宿敵「${state.rival.name}」混在挑戰者陣營中放狠話助陣，口頭禪「${state.rival.catchphrase}」，被新境界威壓當眾打臉，${rivalBreakdownReaction(state.rival.faceSlaps)}，望背影咬牙，篇幅一段不搶立威主線。`
 : "";
 return {
 seed, label: `${seedLabel(seed)}||bt:stand`,
 systemPrompt: BT_STAND_SYSTEM_PROMPT,
-promptLine: `新境界立威集：主角剛突破至${toMajorName}期，消息早已傳開——${enemyOf(btArc.toRealmIdx)}明知主角已突破還敢來挑釁立威（禁止寫情報落後、禁止寫低估境界、禁止寫情報有誤，對手是明知山有虎偏向虎山行），帶外援陣營當眾叫陣。主角以新境界威壓碾壓全場，交鋒至少三回合（試探→震驚加碼→底牌盡出→一招鎮壓），圍觀勢力紛紛改口稱頌、威名傳開。${rivalLine}結尾鉤子轉向新篇章新舞台。`,
+promptLine: `新境界立威集：主角剛突破至${toMajorName}期，消息早已傳開——${enemyOf(btArc.toRealmIdx)}明知主角已突破還敢來挑釁立威（禁止寫情報落後、禁止寫低估境界、禁止寫情報有誤，對手是明知山有虎偏向虎山行），帶外援陣營當眾叫陣。${pickBy(POST_BREAKTHROUGH_REACTIONS, btArc.standTurn)}。主角以新境界威壓碾壓全場，交鋒至少三回合（試探→震驚加碼→底牌盡出→一招鎮壓），圍觀勢力紛紛改口稱頌、威名傳開。${rivalLine}結尾鉤子轉向新篇章新舞台。`,
 };
 }
 const arcPlan = arcForTurn(state, targetTurn);
@@ -2944,12 +2995,12 @@ options: z.array(aiOptionSchema).length(3),
 type AiTurn = z.infer<typeof aiTurnSchema>;
 
 // 系統提示刻意壓短：實測長約束讓推演延遲大增（最小 prompt 1.7 秒 vs 完整約束 19-40 秒）
-const SYSTEM_PROMPT = `繁中修仙爽文，主角必贏反派吃癟。劇情200-280字小說筆法換行分段（對話獨立段）：場景細節→對手台詞「」嘲諷出招→主角應對→交鋒至少三回合（震驚加碼→再加碼→反殺）→圍觀反應與對手心態變化→「——」鉤子結尾。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列新得到的道具、禁止寫「新抽到的某物登場立功」，篇幅給對手來回；體現時間跨度，境界只寫大境界（築基期）或模糊修為（這等修為、氣息深不可測），禁止寫任何精確層數，跨大境界勿直接突破。
+const SYSTEM_PROMPT = `繁中修仙爽文，主角必贏反派吃癟。劇情200-280字小說筆法換行分段（對話獨立段）：場景細節→對手台詞「」嘲諷出招→主角應對→交鋒至少三回合（震驚加碼→再加碼→反殺）→圍觀反應與對手心態變化→「——」鉤子結尾。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列新得到的道具、禁止寫「新抽到的某物登場立功」，篇幅給對手來回；體現時間跨度，境界只寫大境界（築基期）或模糊修為（這等修為、氣息深不可測），禁止寫任何精確層數，跨大境界勿直接突破。對手明知主角大境界，禁止「情報有誤/情報落後/低估境界」台詞，反應改嘴硬、搬靠山、試探、倒戈、嫉妒破防。
 systemNotice【】20字內。options依結尾鉤子生成下集三個具體選項：label是具體行動（例：當眾打臉奪傳承、夜探秘境搶先機），勿用莽/穩/騷字眼、勿寫泛稱；三者依序偏正面硬剛/悶聲佈局/反套路，殊途同歸回同一主線；每項附thrill爽點與rewardHint獎勵，各異。`;
 
 // 大事件專屬提示詞：規格高於日常集（戰場全景/敵方陣營對話/群像立場/四回合交鋒），
 // 連戰集 280-340 字、決戰集 340-420 字（約 350 字高潮集），生成時間由預生成遮住。
-const ARC_SYSTEM_PROMPT = `繁中修仙爽文大事件連戰集，主角必贏反派吃癟。劇情280-340字小說筆法換行分段（對話獨立段），規格高於日常集：戰場全景開場（同一戰場上一集的痕跡、旗幟傷痕、圍觀勢力）→敵方陣營對話「」（壓軸者隔空放話或陣營議論內訌）→群像反應（各方勢力立場變化、有人倒戈有人押注）→交鋒至少四回合（試探→震驚加碼→底牌盡出→反殺）→對手心態崩塌與陣營潰散→「——」鉤子結尾（更大敵人壓境）。連戰鎖境：主角境界全程不變，禁止寫突破、閉關、歲月流逝，本集只跨數日緊接上一集；修為戰意蓄勢壓而不發一句帶過。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數。
+const ARC_SYSTEM_PROMPT = `繁中修仙爽文大事件連戰集，主角必贏反派吃癟。劇情280-340字小說筆法換行分段（對話獨立段），規格高於日常集：戰場全景開場（同一戰場上一集的痕跡、旗幟傷痕、圍觀勢力）→敵方陣營對話「」（壓軸者隔空放話或陣營議論內訌）→群像反應（各方勢力立場變化、有人倒戈有人押注）→交鋒至少四回合（試探→震驚加碼→底牌盡出→反殺）→對手心態崩塌與陣營潰散→「——」鉤子結尾（更大敵人壓境）。連戰鎖境：主角境界全程不變，禁止寫突破、閉關、歲月流逝，本集只跨數日緊接上一集；修為戰意蓄勢壓而不發一句帶過。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數。敵方明知主角境界，禁止「情報有誤/低估境界」台詞，反應改嘴硬、搬靠山、試探、倒戈、陣營內訌。
 systemNotice【】20字內。options依結尾鉤子生成下集三個具體選項：label是具體行動，勿用莽/穩/騷字眼、勿寫泛稱；三者依序偏正面硬剛/悶聲佈局/反套路，殊途同歸回同一主線；每項附thrill爽點與rewardHint獎勵，各異。`;
 const ARC_FINALE_SYSTEM_PROMPT = `繁中修仙爽文大事件決戰集，主角必贏反派吃癟，這是整場連戰的高潮。劇情340-420字小說筆法換行分段（對話獨立段），規格明顯高於日常集：戰場全景開場（決戰氛圍、上一集痕跡、各方勢力齊聚）→敵方陣營對話「」（幕後大佬親自放話、陣營眾人附和或動搖）→群像反應（各方立場表態、圍觀者從看衰到震撼）→決戰交鋒至少四回合（試探→震驚加碼→底牌盡出→絕境反殺）→大佬心態崩塌、陣營潰散、戰利品與名聲大漲→戰意造化灌體氣息節節攀升（勿寫精確層數、勿寫跨大境界突破完成）→「——」鉤子結尾轉向新篇章。決戰只在數日內打完，落幕後閉關消化造化歲月流逝結尾一句帶過。道具只在交鋒中自然點名一件關鍵道具，禁止清單式羅列；境界只寫大境界或模糊修為，禁止精確層數。
 systemNotice【】20字內。options依結尾鉤子生成下集三個具體選項：label是具體行動，勿用莽/穩/騷字眼、勿寫泛稱；三者依序偏正面硬剛/悶聲佈局/反套路，殊途同歸回同一主線；每項附thrill爽點與rewardHint獎勵，各異。`;
@@ -3008,7 +3059,7 @@ return stateBrief(state, targetTurn);
 // 機緣承接句（拍賣/賭石結算注入下一集）：生成時進提示詞，緩衝集已備好則顯示時模板插入
 const evoEchoText = (state: GameState): string =>
 state.evoEcho && !state.evoEcho.injected
-? `開頭承接進化：${state.evoEcho.text}，在場眾人被新形態震懾、對手情報還停留在進化前，承接一句後再接交鋒。`
+? `開頭承接進化：${state.evoEcho.text}，在場眾人被新形態震懾、對手還拿進化前的形態估量主角，承接一句後再接交鋒。`
 : "";
 const protoEchoText = (state: GameState): string =>
 state.protoEcho && !state.protoEcho.injected
@@ -3021,11 +3072,13 @@ const t0 = Date.now();
 const targetTurn = override?.targetTurn ?? state.turn + 1;
 // 上集結尾先消毒再餵：舊集殘留的精確層數/舊身份不進新集提示詞，避免模型沿用
 const prompt = `${override?.brief ?? stateBrief(state, targetTurn)}\n上集結尾：${sanitizeIdentityText(sanitizeRealmText((override?.prevStory ?? state.story ?? "尚未開始").slice(-50)), state, targetTurn)}\n${instruction}`;
+const cleanText = (t: string): string =>
+sanitizeBannedLines(sanitizeIdentityText(sanitizeRealmText(t), state, targetTurn), targetTurn);
 const clean = (turn: AiTurn): AiTurn => ({
 ...turn,
-story: sanitizeIdentityText(sanitizeRealmText(turn.story), state, targetTurn),
-systemNotice: sanitizeIdentityText(sanitizeRealmText(turn.systemNotice), state, targetTurn),
-options: turn.options.map((o) => ({ ...o, label: sanitizeIdentityText(sanitizeRealmText(o.label), state, targetTurn) })),
+story: cleanText(turn.story),
+systemNotice: cleanText(turn.systemNotice),
+options: turn.options.map((o) => ({ ...o, label: cleanText(o.label) })),
 });
 try {
 const turn = await ctx.inference.complete(prompt,
@@ -3100,7 +3153,7 @@ const r = state.rival;
 const rivalDue = r && !state.pendingFortune && (state.turn === 0 || state.turn + 1 >= r.nextReturnTurn);
 const f = rivalDue && r ? {
 story: r.faceSlaps === 0
-? `${r.archetype}「${r.name}」${r.signature}，居高臨下攔住你：「${r.catchphrase}」圍觀者竊竊私語，有人已經開始看好戲。\n你抬眼，氣息轟然暴漲，她/他臉色驟變，搶先出手卻被你一招鎮壓，踉蹌後退。\n「不可能……情報有誤！」${r.name}聲音發抖，狼狽退開：「你給我等著！」圍觀者倒吸一口涼氣，議論聲浪一波高過一波。\n——她/他望著你遠去的背影，咬牙切齒。`
+? `${r.archetype}「${r.name}」${r.signature}，居高臨下攔住你：「${r.catchphrase}」圍觀者竊竊私語，有人已經開始看好戲。\n你抬眼，氣息轟然暴漲，她/他臉色驟變，搶先出手卻被你一招鎮壓，踉蹌後退。\n「${pickBy(["不可能……憑什麼又是你！", "不可能……你藏得好深！", "不可能……這底牌聞所未聞！", "不可能……傳聞根本沒說你強到這地步！"], state.turn)}」${r.name}聲音發抖，狼狽退開：「你給我等著！」圍觀者倒吸一口涼氣，議論聲浪一波高過一波。\n——她/他望著你遠去的背影，咬牙切齒。`
 : isRivalFinalAppearance(state)
 ? `${r.name}${r.signature}，話說一半卻停住——她/他境界停滯在${majorRealmName(r.realmIdx)}再無寸進，與你差距如天塹。\n外援「${r.nextAid}」見勢不妙，撇清關係退開。她/他悔恨交加，狠話吞回肚裡，被你的氣勢壓得跪伏在地。\n「原來……我早就追不上了。」${r.name}望著你遠去的背影，黯然退場，此後不再回歸。`
 : `${r.name}${r.signature}，躲在外援「${r.nextAid}」身後探頭叫囂：「${r.catchphrase}」圍觀者竊竊私語，有人已經開始看好戲。\n你抬眼，氣息轟然暴漲，外援臉色驟變，搶先出手卻被你一招鎮壓，跪倒在地動彈不得。\n「不可能……」${r.name}踉蹌後退，聲音發抖，還想放狠話，卻被你的目光逼得把話吞了回去。圍觀者倒吸一口涼氣，議論聲浪一波高過一波。\n——她/他望著你遠去的背影，望塵莫及。`,
@@ -3116,9 +3169,11 @@ options: FALLBACK_OPTIONS[state.turn % FALLBACK_OPTIONS.length] ?? FALLBACK_OPTI
 // 把 AI 結果套用到狀態。爽文鐵律：選什麼都正收益，差別只在爽法。
 // 所有下限夾正——AI 就算給負數，結算也翻成獎勵；氣血不扣，扣了立刻補滿還送補償機緣。
 function applyTurn(state: GameState, turn: AiTurn, style?: string, prep?: PrepBonus, plannedDays?: number, rivalAppeared = false, genMs = 0, eventHint = "", seed = ""): string[] {
-// 立威集消毒：突破全場都看見，禁用情報落後——AI 偶爾仍寫「情報有誤」，程式替換保底
+// 禁用原句消毒：舊緩衝集/模型殘留「情報有誤」顯示前換成輪換震驚台詞；
+// 立威集突破全場都看見，另攔「情報落後」套路。
+turn = { ...turn, story: sanitizeBannedLines(turn.story, state.turn + 1), systemNotice: sanitizeBannedLines(turn.systemNotice, state.turn + 1) };
 if ((seed.split("|")[5] ?? "") === "bt:stand") {
-turn = { ...turn, story: turn.story.replaceAll("情報有誤", "威壓遠超預料").replaceAll("情報落後", "明知突破還敢來") };
+turn = { ...turn, story: turn.story.replaceAll("情報落後", "明知突破還敢來") };
 }
 // 數值由伺服器擲骰（原 AI delta 本就被夾限重算），模型只寫劇情，推演更快
 const d = { cultivation: rand(20, 50), spiritStones: rand(900, 2700), luck: rand(1, 15), reputation: rand(10, 60), hp: rand(0, 30) };
@@ -3996,7 +4051,7 @@ const timeText = `本集跨度約${formatSpan(plannedDays)}，敘事點明歲月
 // 渡劫結果注入下一集：開頭承接渡劫餘威，注入一次即標記
 let tribulationText = "";
 if (state.lastTribulation && !state.lastTribulation.injected) {
-tribulationText = `開頭承接渡劫餘威（${majorRealmName(state.realmIdx)}威壓全場、仇家膽寒），再接選擇。`;
+tribulationText = `開頭承接渡劫餘威（${majorRealmName(state.realmIdx)}威壓全場，仇家明知突破不敢低估、只敢嘴硬試探），再接選擇。`;
 state.lastTribulation.injected = true;
 }
 const btTargetTag = btTagFor(state, state.turn + 1);
@@ -4121,7 +4176,7 @@ ai = await aiAdvance(ctx, state,
 if (state.evoEcho && !state.evoEcho.injected && !ai.turn.story.includes(state.evoEcho.formName)) {
 const paras = ai.turn.story.split("\n");
 paras.splice(Math.min(1, paras.length), 0,
-`眾人還在議論：${state.evoEcho.text.replace(/。$/, "")}。對手情報還停留在進化前，開場便吃了大虧，臉色驟變。`);
+`眾人還在議論：${state.evoEcho.text.replace(/。$/, "")}。對手還拿進化前的形態估量你，開場便吃了大虧，臉色驟變。`);
 ai.turn = { ...ai.turn, story: paras.join("\n") };
 }
 state.pregen = null;
@@ -4280,9 +4335,9 @@ const pendingTrib = state.pendingTribulation;
 // 突破演出/立威集專屬 prompt 已承接（立威禁用情報落後），不疊通用餘威句
 const tribulationText = btTagNext ? ""
 : pendingTrib
-? `開頭承接渡劫餘威：主角剛以必勝之姿通過${pendingTrib.kind}、突破至${pendingTrib.targetRealm}，威壓全場、仇家膽寒，對手情報還停留在渡劫前、開場低估主角，交鋒後驚覺情報有誤。再接選擇。`
+? `開頭承接渡劫餘威：主角剛以必勝之姿通過${pendingTrib.kind}、突破至${pendingTrib.targetRealm}，消息早已傳開、威壓全場；${pickBy(POST_BREAKTHROUGH_REACTIONS, state.turn + 1)}。再接選擇。`
 : state.lastTribulation && !state.lastTribulation.injected
-? `開頭承接渡劫餘威（${majorRealmName(state.realmIdx)}威壓全場），再接選擇。` : "";
+? `開頭承接渡劫餘威（${majorRealmName(state.realmIdx)}威壓全場，仇家明知突破不敢低估、只敢嘴硬試探），再接選擇。` : "";
 let routeInstruction = "";
 if (state.pendingFortune) {
 // 選宗門也不分叉：單一主線寫「做出抉擇、靠山立起來」，選哪邊由結算＋前端風格句交代
